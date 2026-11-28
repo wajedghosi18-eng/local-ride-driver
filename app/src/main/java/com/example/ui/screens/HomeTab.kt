@@ -33,7 +33,9 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,6 +84,10 @@ import com.example.util.MediaAndLocationUtils
 import com.example.util.RideRingtonePlayer
 import com.example.util.VoiceNotePlayer
 import kotlinx.coroutines.launch
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 @Composable
 fun HomeTab(
@@ -372,7 +378,11 @@ fun HomeTab(
               }
             }
 
-            RideRouteDetails(ride = ride, strings = strings)
+            RideRouteDetails(
+              ride = ride,
+              strings = strings,
+              distanceLabel = formatDistanceText(driver.lat, driver.lng, ride.pickupLat, ride.pickupLng),
+            )
 
             VoiceNotePlayerRow(
               voiceNoteUrl = ride.voiceNoteUrl,
@@ -557,7 +567,11 @@ fun HomeTab(
               }
             }
 
-            RideRouteDetails(ride = ride, strings = strings)
+            RideRouteDetails(
+              ride = ride,
+              strings = strings,
+              distanceLabel = formatDistanceText(driver.lat, driver.lng, ride.pickupLat, ride.pickupLng),
+            )
 
             VoiceNotePlayerRow(
               voiceNoteUrl = ride.voiceNoteUrl,
@@ -656,10 +670,34 @@ fun HomeTab(
   }
 }
 
+fun formatDistanceText(
+  driverLat: Double,
+  driverLng: Double,
+  pickupLat: Double,
+  pickupLng: Double,
+): String {
+  if (pickupLat == 0.0 && pickupLng == 0.0) return "Nearby"
+  if (driverLat == 0.0 && driverLng == 0.0) return "Nearby"
+  if (pickupLat !in -90.0..90.0 || pickupLng !in -180.0..180.0) return "Nearby"
+  val earthRadiusKm = 6371.0
+  val dLat = Math.toRadians(pickupLat - driverLat)
+  val dLng = Math.toRadians(pickupLng - driverLng)
+  val a = sin(dLat / 2) * sin(dLat / 2) +
+    cos(Math.toRadians(driverLat)) * cos(Math.toRadians(pickupLat)) *
+    sin(dLng / 2) * sin(dLng / 2)
+  val km = earthRadiusKm * (2 * atan2(sqrt(a), sqrt(1 - a)))
+  return if (km < 1.0) {
+    "${(km * 1000).toInt().coerceAtLeast(10)} m away"
+  } else {
+    "${"%.1f".format(km)} km away"
+  }
+}
+
 @Composable
 fun RideRouteDetails(
   ride: TotoRide,
   strings: AppStrings,
+  distanceLabel: String? = null,
 ) {
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -681,6 +719,30 @@ fun RideRouteDetails(
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold,
         )
+      }
+    }
+
+    if (ride.passengerPhone.isNotBlank()) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+          imageVector = Icons.Filled.Phone,
+          contentDescription = strings.mobileLabel,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Column {
+          Text(
+            text = strings.mobileLabel,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Text(
+            text = ride.passengerPhone,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+          )
+        }
       }
     }
 
@@ -728,25 +790,60 @@ fun RideRouteDetails(
       }
     }
 
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Icon(
-        imageVector = Icons.Filled.DirectionsCar,
-        contentDescription = strings.vehicleTypeLabel,
-        tint = AmberCaptain,
-        modifier = Modifier.size(20.dp),
-      )
-      Spacer(Modifier.width(8.dp))
-      Column {
-        Text(
-          text = strings.vehicleTypeLabel,
-          style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.weight(1f),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.DirectionsCar,
+          contentDescription = strings.vehicleTypeLabel,
+          tint = AmberCaptain,
+          modifier = Modifier.size(20.dp),
         )
-        Text(
-          text = ride.vehicleType.ifBlank { "toto" }.replaceFirstChar { it.uppercase() },
-          style = MaterialTheme.typography.bodyLarge,
-          fontWeight = FontWeight.SemiBold,
-        )
+        Spacer(Modifier.width(8.dp))
+        Column {
+          Text(
+            text = strings.vehicleTypeLabel,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Text(
+            text = ride.vehicleType.ifBlank { "Toto" }.replaceFirstChar { it.uppercase() },
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+      }
+
+      if (!distanceLabel.isNullOrBlank()) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.weight(1f),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.NearMe,
+            contentDescription = strings.distanceLabel,
+            tint = OnlineGreen,
+            modifier = Modifier.size(20.dp),
+          )
+          Spacer(Modifier.width(8.dp))
+          Column {
+            Text(
+              text = strings.distanceLabel,
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+              text = distanceLabel,
+              style = MaterialTheme.typography.bodyLarge,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
       }
     }
   }

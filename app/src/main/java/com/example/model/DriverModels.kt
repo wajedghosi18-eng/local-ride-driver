@@ -152,7 +152,7 @@ data class TotoDriver(
 @IgnoreExtraProperties
 data class TotoRide(
   @DocumentId val id: String = "",
-  val sourceCollection: String = "toto_rides",
+  val sourceCollection: String = "ride_bookings",
   val passengerId: String = "",
   val passengerName: String = "",
   val passengerPhone: String = "",
@@ -164,7 +164,7 @@ data class TotoRide(
   val status: String = "pending",
   val driverId: String = "",
   val driverName: String = "",
-  val vehicleType: String = "toto",
+  val vehicleType: String = "Toto",
   val rideOtp: String = "",
   val district: String = "",
   val rejectedBy: List<String> = emptyList(),

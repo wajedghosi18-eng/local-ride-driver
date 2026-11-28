@@ -17,7 +17,6 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.GeoPoint
-import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
@@ -28,11 +27,6 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 class DriverRepository(
   private val db: FirebaseFirestore?,
@@ -268,48 +262,25 @@ class DriverRepository(
     val currentUid = requireUserId()
     check(currentUid == uid) { "Signed-in user changed; refusing ride query." }
 
-    val ridesByCollection = ConcurrentHashMap<String, List<TotoRide>>()
-    val registrations = mutableListOf<ListenerRegistration>()
-
-    fun emitMerged() {
-      val merged = RIDE_COLLECTIONS
-        .flatMap { collectionName -> ridesByCollection[collectionName].orEmpty() }
-        .distinctBy { "${it.sourceCollection}/${it.id}" }
-        .sortedByDescending { it.createdAt?.seconds ?: it.updatedAt?.seconds ?: 0L }
-      trySend(merged)
-    }
-
-    for (collectionName in RIDE_COLLECTIONS) {
-      val registration = firestore.collection(collectionName)
-        .addSnapshotListener { snapshot, error ->
-          if (error != null) {
-            Log.w(TAG, "Listener warning on $collectionName: ${error.message}")
-            handleFirestoreError(error, OperationType.LIST, collectionName)
-            ridesByCollection.remove(collectionName)
-            emitMerged()
-            return@addSnapshotListener
-          }
-          if (snapshot == null) return@addSnapshotListener
-
-          val matchingRides = snapshot.documents.mapNotNull { doc ->
-            parseIncomingRideIfEligible(
-              doc = doc,
-              sourceCollection = collectionName,
-              uid = uid,
-              driverLat = driverLat,
-              driverLng = driverLng,
-            )
-          }
-          ridesByCollection[collectionName] = matchingRides
-          emitMerged()
+    val registration = firestore.collection(COLLECTION_RIDE_BOOKINGS)
+      .addSnapshotListener { snapshot, error ->
+        if (error != null) {
+          Log.w(TAG, "Listener warning on $COLLECTION_RIDE_BOOKINGS: ${error.message}")
+          handleFirestoreError(error, OperationType.LIST, COLLECTION_RIDE_BOOKINGS)
+          trySend(emptyList())
+          return@addSnapshotListener
         }
-      registrations.add(registration)
-    }
+        if (snapshot == null) return@addSnapshotListener
+
+        val matchingRides = snapshot.documents.mapNotNull { doc ->
+          parseIncomingRideIfEligible(doc = doc, uid = uid)
+        }.sortedByDescending { it.createdAt?.seconds ?: it.updatedAt?.seconds ?: 0L }
+
+        trySend(matchingRides)
+      }
 
     awaitClose {
-      registrations.forEach { reg ->
-        runCatching { reg.remove() }
-      }
+      runCatching { registration.remove() }
     }
   }
 
@@ -318,50 +289,33 @@ class DriverRepository(
     val currentUid = requireUserId()
     check(currentUid == uid) { "Signed-in user changed; refusing my rides query." }
 
-    val ridesByCollection = ConcurrentHashMap<String, List<TotoRide>>()
-    val registrations = mutableListOf<ListenerRegistration>()
-
-    fun emitMerged() {
-      val merged = RIDE_COLLECTIONS
-        .flatMap { collectionName -> ridesByCollection[collectionName].orEmpty() }
-        .distinctBy { "${it.sourceCollection}/${it.id}" }
-        .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
-      trySend(merged)
-    }
-
-    for (collectionName in RIDE_COLLECTIONS) {
-      val registration = firestore.collection(collectionName)
-        .addSnapshotListener { snapshot, error ->
-          if (error != null) {
-            Log.w(TAG, "My rides listener warning on $collectionName: ${error.message}")
-            handleFirestoreError(error, OperationType.LIST, collectionName)
-            ridesByCollection.remove(collectionName)
-            emitMerged()
-            return@addSnapshotListener
-          }
-          if (snapshot == null) return@addSnapshotListener
-
-          val driverRides = snapshot.documents.mapNotNull { doc ->
-            val data = doc.data ?: return@mapNotNull null
-            val assignedDriverId = (data["driverId"] as? String)?.trim().orEmpty()
-            if (assignedDriverId != uid) return@mapNotNull null
-            parseRideDocument(doc, collectionName)
-          }
-          ridesByCollection[collectionName] = driverRides
-          emitMerged()
+    val registration = firestore.collection(COLLECTION_RIDE_BOOKINGS)
+      .addSnapshotListener { snapshot, error ->
+        if (error != null) {
+          Log.w(TAG, "My rides listener warning on $COLLECTION_RIDE_BOOKINGS: ${error.message}")
+          handleFirestoreError(error, OperationType.LIST, COLLECTION_RIDE_BOOKINGS)
+          trySend(emptyList())
+          return@addSnapshotListener
         }
-      registrations.add(registration)
-    }
+        if (snapshot == null) return@addSnapshotListener
+
+        val driverRides = snapshot.documents.mapNotNull { doc ->
+          val data = doc.data ?: return@mapNotNull null
+          val assignedDriverId = (data["driverId"] as? String)?.trim().orEmpty()
+          if (assignedDriverId != uid) return@mapNotNull null
+          parseRideDocument(doc, COLLECTION_RIDE_BOOKINGS)
+        }.sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+
+        trySend(driverRides)
+      }
 
     awaitClose {
-      registrations.forEach { reg ->
-        runCatching { reg.remove() }
-      }
+      runCatching { registration.remove() }
     }
   }
 
   suspend fun acceptRide(ride: TotoRide, driver: TotoDriver): Result<Unit> {
-    val collection = ride.sourceCollection.ifBlank { COLLECTION_RIDES }
+    val collection = ride.sourceCollection.ifBlank { COLLECTION_RIDE_BOOKINGS }
     val path = "$collection/${ride.id}"
     return try {
       val firestore = requireDb()
@@ -372,11 +326,14 @@ class DriverRepository(
         "driverId" to uid,
         "driverName" to driver.fullName.take(100),
         "driverPhone" to driver.mobileNumber,
+        "driverEmail" to driver.email,
         "driverPhoto" to driver.passportPhotoBase64,
-        "totoColor" to driver.totoColor,
-        "vehicleNumber" to driver.vehicleNumber,
+        "totoColour" to driver.totoColor,
+        "totoName" to driver.vehicleNumber,
         "driverLat" to driver.lat.coerceIn(-90.0, 90.0),
         "driverLng" to driver.lng.coerceIn(-180.0, 180.0),
+        "driverStatusMessage" to "Captain is on the way",
+        "driverUpdatedAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp(),
       )
       firestore.collection(collection).document(ride.id).update(updates).await()
@@ -390,7 +347,7 @@ class DriverRepository(
   }
 
   suspend fun startRide(ride: TotoRide): Result<Unit> {
-    val collection = ride.sourceCollection.ifBlank { COLLECTION_RIDES }
+    val collection = ride.sourceCollection.ifBlank { COLLECTION_RIDE_BOOKINGS }
     val path = "$collection/${ride.id}"
     return try {
       val firestore = requireDb()
@@ -400,7 +357,9 @@ class DriverRepository(
         mapOf(
           "status" to "started",
           "otpVerified" to true,
+          "driverStatusMessage" to "Trip started",
           "startedAt" to FieldValue.serverTimestamp(),
+          "driverUpdatedAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp(),
         )
       ).await()
@@ -414,7 +373,7 @@ class DriverRepository(
   }
 
   suspend fun rejectRide(ride: TotoRide): Result<Unit> {
-    val collection = ride.sourceCollection.ifBlank { COLLECTION_RIDES }
+    val collection = ride.sourceCollection.ifBlank { COLLECTION_RIDE_BOOKINGS }
     val path = "$collection/${ride.id}"
     return try {
       val firestore = requireDb()
@@ -436,16 +395,23 @@ class DriverRepository(
   }
 
   suspend fun updateRideStatus(ride: TotoRide, newStatus: String): Result<Unit> {
-    val collection = ride.sourceCollection.ifBlank { COLLECTION_RIDES }
+    val collection = ride.sourceCollection.ifBlank { COLLECTION_RIDE_BOOKINGS }
     val path = "$collection/${ride.id}"
     return try {
       val firestore = requireDb()
       requireUserId()
       require(ride.id.isNotBlank()) { "Ride ID must not be blank" }
       require(newStatus in setOf("started", "completed", "cancelled")) { "Invalid target status" }
+      val statusMessage = when (newStatus) {
+        "started" -> "Trip started"
+        "completed" -> "Ride completed"
+        else -> "Ride cancelled"
+      }
       firestore.collection(collection).document(ride.id).update(
         mapOf(
           "status" to newStatus,
+          "driverStatusMessage" to statusMessage,
+          "driverUpdatedAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp(),
         )
       ).await()
@@ -460,32 +426,17 @@ class DriverRepository(
 
   private fun parseIncomingRideIfEligible(
     doc: DocumentSnapshot,
-    sourceCollection: String,
     uid: String,
-    driverLat: Double,
-    driverLng: Double,
   ): TotoRide? {
     val data = doc.data ?: return null
     val rawStatus = (data["status"] as? String)?.trim()?.lowercase().orEmpty()
     if (rawStatus !in PENDING_STATUSES) return null
 
-    val rawVehicleType = listOf("vehicleType", "vehicle", "rideType", "cabType")
-      .firstNotNullOfOrNull { key -> (data[key] as? String)?.trim()?.takeIf { it.isNotEmpty() } }
-      ?.lowercase()
-      .orEmpty()
+    val assignedDriverId = (data["driverId"] as? String)?.trim().orEmpty()
+    if (assignedDriverId.isNotEmpty()) return null
 
-    val vehicleMatches = rawVehicleType.isEmpty() ||
-      rawVehicleType in ACCEPTED_VEHICLE_TYPES ||
-      rawVehicleType.contains("toto") ||
-      rawVehicleType.contains("bike") ||
-      rawVehicleType.contains("auto") ||
-      rawVehicleType.contains("rickshaw")
-    if (!vehicleMatches) return null
-
-    val ride = parseRideDocument(doc, sourceCollection)
+    val ride = parseRideDocument(doc, COLLECTION_RIDE_BOOKINGS)
     if (uid in ride.rejectedBy) return null
-    if (ride.driverId.isNotBlank() && ride.driverId != uid) return null
-    if (!isWithinRadarRange(driverLat, driverLng, ride.pickupLat, ride.pickupLng)) return null
 
     return ride
   }
@@ -493,23 +444,23 @@ class DriverRepository(
   private fun parseRideDocument(doc: DocumentSnapshot, sourceCollection: String): TotoRide {
     val data = doc.data ?: emptyMap()
 
-    val passengerId = listOf("passengerId", "userId", "customerId")
+    val passengerId = listOf("customerId", "passengerId", "userId")
       .firstNotNullOfOrNull { key -> (data[key] as? String)?.trim()?.takeIf { it.isNotEmpty() } }
       .orEmpty()
 
-    val passengerName = listOf("passengerName", "userName", "customerName", "riderName", "name")
+    val passengerName = listOf("customerName", "passengerName", "userName", "riderName", "name")
       .firstNotNullOfOrNull { key -> (data[key] as? String)?.trim()?.takeIf { it.isNotEmpty() } }
       ?: "Passenger"
 
-    val passengerPhone = listOf("passengerPhone", "userPhone", "customerPhone", "phone", "mobile", "mobileNumber")
+    val passengerPhone = listOf("customerPhone", "maskedCustomerPhone", "passengerPhone", "userPhone", "phone", "mobile")
       .firstNotNullOfOrNull { key -> data[key]?.toString()?.trim()?.takeIf { it.isNotEmpty() } }
       .orEmpty()
 
-    val pickupVillage = listOf("pickupAddress", "pickup", "pickupVillage", "pickupLocation", "from", "source")
+    val pickupVillage = listOf("pickup", "pickupAddress", "pickupVillage", "pickupLocation", "from", "source")
       .firstNotNullOfOrNull { key -> (data[key] as? String)?.trim()?.takeIf { it.isNotEmpty() } }
-      ?: "Pickup Location"
+      ?: "Nearby Pickup"
 
-    val destination = listOf("dropAddress", "drop", "destination", "dropLocation", "to")
+    val destination = listOf("destination", "dropAddress", "drop", "dropLocation", "to")
       .firstNotNullOfOrNull { key -> (data[key] as? String)?.trim()?.takeIf { it.isNotEmpty() } }
       ?: "Destination"
 
@@ -518,9 +469,9 @@ class DriverRepository(
 
     val vehicleType = listOf("vehicleType", "vehicle", "rideType", "cabType")
       .firstNotNullOfOrNull { key -> (data[key] as? String)?.trim()?.takeIf { it.isNotEmpty() } }
-      ?: "toto"
+      ?: "Toto"
 
-    val rideOtp = listOf("rideOtp", "otp", "startOtp", "startPin", "pin")
+    val rideOtp = listOf("otp", "rideOtp", "startOtp", "startPin", "pin")
       .firstNotNullOfOrNull { key ->
         when (val raw = data[key]) {
           is Number -> raw.toLong().toString()
@@ -536,7 +487,8 @@ class DriverRepository(
 
     val createdAt = parseTimestamp(data["createdAt"] ?: data["timestamp"] ?: data["bookedAt"])
       ?: doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-    val updatedAt = parseTimestamp(data["updatedAt"])
+    val updatedAt = parseTimestamp(data["driverUpdatedAt"] ?: data["updatedAt"])
+      ?: doc.getTimestamp("driverUpdatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
       ?: doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
 
     return TotoRide(
@@ -599,25 +551,6 @@ class DriverRepository(
     else -> null
   }
 
-  private fun isWithinRadarRange(
-    driverLat: Double,
-    driverLng: Double,
-    rideLat: Double,
-    rideLng: Double,
-  ): Boolean {
-    if (rideLat == 0.0 && rideLng == 0.0) return true
-    if (driverLat == 0.0 && driverLng == 0.0) return true
-    if (rideLat !in -90.0..90.0 || rideLng !in -180.0..180.0) return true
-    val earthRadiusKm = 6371.0
-    val dLat = Math.toRadians(rideLat - driverLat)
-    val dLng = Math.toRadians(rideLng - driverLng)
-    val a = sin(dLat / 2) * sin(dLat / 2) +
-      cos(Math.toRadians(driverLat)) * cos(Math.toRadians(rideLat)) *
-      sin(dLng / 2) * sin(dLng / 2)
-    val c = 2 * atan2(sqrt(a), sqrt(1 - a))
-    return (earthRadiusKm * c) <= MAX_RADAR_DISTANCE_KM
-  }
-
   suspend fun fetchLatestAppVersion(): Result<DriverAppVersion?> {
     val path = "$COLLECTION_APP_SETTINGS/$DOC_DRIVER_APP_VERSION"
     return try {
@@ -649,16 +582,8 @@ class DriverRepository(
     private const val TAG = "DriverRepository"
     const val COLLECTION_DRIVERS = "toto_drivers"
     const val COLLECTION_RIDES = "toto_rides"
-    const val COLLECTION_LOCAL_RIDES = "local_rides"
     const val COLLECTION_RIDE_BOOKINGS = "ride_bookings"
-    val RIDE_COLLECTIONS = listOf(
-      COLLECTION_RIDES,
-      COLLECTION_LOCAL_RIDES,
-      COLLECTION_RIDE_BOOKINGS,
-    )
     private val PENDING_STATUSES = setOf("searching", "pending", "requested")
-    private val ACCEPTED_VEHICLE_TYPES = setOf("toto", "bike", "auto")
-    private const val MAX_RADAR_DISTANCE_KM = 50.0
     const val COLLECTION_APP_SETTINGS = "app_settings"
     const val DOC_DRIVER_APP_VERSION = "driver_app_version"
 
