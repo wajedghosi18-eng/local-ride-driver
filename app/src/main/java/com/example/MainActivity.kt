@@ -402,8 +402,11 @@ private fun AuthenticatedDriverRoot(
                     onAcceptRide = { ride ->
                       viewModel.acceptRide(ride, driver)
                     },
-                    onStartRideWithOtp = { ride ->
-                      viewModel.startRideWithOtp(ride)
+                    onArrivedAtPickup = { ride ->
+                      viewModel.markArrivedAtPickup(ride)
+                    },
+                    onStartRide = { ride ->
+                      viewModel.startRide(ride)
                     },
                     onRejectRide = { ride ->
                       viewModel.rejectRide(ride)

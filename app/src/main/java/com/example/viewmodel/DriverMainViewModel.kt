@@ -120,7 +120,7 @@ class DriverMainViewModel(
     myRidesState
       .map { state ->
         (state as? UiState.Success)?.data?.firstOrNull {
-          it.status.lowercase() in setOf("accepted", "started", "ongoing", "in_progress")
+          it.status.lowercase() in setOf("accepted", "arrived", "started", "ongoing", "in_progress")
         }?.id
       }
       .distinctUntilChanged()
@@ -221,7 +221,18 @@ class DriverMainViewModel(
     }
   }
 
-  fun startRideWithOtp(ride: TotoRide) {
+  fun markArrivedAtPickup(ride: TotoRide) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      val res = repository.updateRideStatus(ride, "arrived")
+      _isBusy.value = false
+      res.onFailure { err ->
+        _feedback.emit(err.localizedMessage ?: "Failed to update arrival status")
+      }
+    }
+  }
+
+  fun startRide(ride: TotoRide) {
     viewModelScope.launch {
       _isBusy.value = true
       val res = repository.startRide(ride)

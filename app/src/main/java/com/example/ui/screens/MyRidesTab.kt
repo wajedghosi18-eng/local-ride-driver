@@ -177,7 +177,7 @@ private fun RideHistoryCard(
   onComplete: () -> Unit,
   onCancel: () -> Unit,
 ) {
-  val isActiveStatus = ride.status.lowercase() in setOf("accepted", "started", "ongoing", "in_progress")
+  val isActiveStatus = ride.status.lowercase() in setOf("accepted", "arrived", "started", "ongoing", "in_progress")
   val statusLabel = when {
     isActiveStatus -> strings.statusAccepted
     ride.status.equals("completed", ignoreCase = true) -> strings.statusCompleted

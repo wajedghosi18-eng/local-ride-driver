@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -30,7 +29,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
@@ -63,7 +61,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.localization.AppStrings
@@ -116,7 +113,8 @@ fun HomeTab(
   isBusy: Boolean,
   onToggleOnline: (Boolean, Double, Double) -> Unit,
   onAcceptRide: (TotoRide) -> Unit,
-  onStartRideWithOtp: (TotoRide) -> Unit,
+  onArrivedAtPickup: (TotoRide) -> Unit,
+  onStartRide: (TotoRide) -> Unit,
   onRejectRide: (TotoRide) -> Unit,
   onCompleteRide: (TotoRide) -> Unit,
   onSendTextMessage: (TotoRide, String) -> Unit,
@@ -139,10 +137,10 @@ fun HomeTab(
   }
 
   val fallbackActiveRide = (myRidesState as? UiState.Success)?.data
-    ?.firstOrNull { it.status.lowercase() in setOf("accepted", "started", "ongoing", "in_progress") }
+    ?.firstOrNull { it.status.lowercase() in setOf("accepted", "arrived", "started", "ongoing", "in_progress") }
 
   val activeRide = if (liveActiveRide != null &&
-    liveActiveRide.status.lowercase() in setOf("accepted", "started", "ongoing", "in_progress")
+    liveActiveRide.status.lowercase() in setOf("accepted", "arrived", "started", "ongoing", "in_progress")
   ) {
     liveActiveRide
   } else {
@@ -363,12 +361,17 @@ fun HomeTab(
       strings = strings,
     )
 
-    // Active Ride Screen (4-Digit Start PIN verification + Complete Ride)
+    // Active Ride Screen (Arrived at Pickup -> Direct Start Ride -> Complete Ride)
     AnimatedVisibility(visible = activeRide != null) {
       activeRide?.let { ride ->
-        var enteredPin by remember(ride.id, ride.sourceCollection) { mutableStateOf("") }
-        var pinError by remember(ride.id, ride.sourceCollection) { mutableStateOf<String?>(null) }
+        val isArrived = ride.status.equals("arrived", ignoreCase = true)
         val isRideStarted = ride.status.lowercase() in setOf("started", "ongoing", "in_progress")
+        val badgeText = when {
+          isRideStarted -> strings.rideStartedBadge
+          isArrived -> strings.arrivedAtPickupBadge
+          else -> ride.sourceCollection
+        }
+        val highlightBadge = isRideStarted || isArrived
 
         Surface(
           shape = RoundedCornerShape(22.dp),
@@ -395,13 +398,13 @@ fun HomeTab(
               )
               Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = if (isRideStarted) OnlineGreenSurface else MaterialTheme.colorScheme.surface,
+                color = if (highlightBadge) OnlineGreenSurface else MaterialTheme.colorScheme.surface,
               ) {
                 Text(
-                  text = if (isRideStarted) strings.pinVerifiedStartedBadge else ride.sourceCollection,
+                  text = badgeText,
                   style = MaterialTheme.typography.labelSmall,
                   fontWeight = FontWeight.Bold,
-                  color = if (isRideStarted) Color(0xFF14532D) else MaterialTheme.colorScheme.onSurfaceVariant,
+                  color = if (highlightBadge) Color(0xFF14532D) else MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
               }
@@ -489,98 +492,56 @@ fun HomeTab(
               onSendVoice = { b64, sec -> onSendVoiceMessage(ride, b64, sec) },
             )
 
-            if (!isRideStarted) {
-              Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+            if (!isArrived && !isRideStarted) {
+              Button(
+                onClick = { onArrivedAtPickup(ride) },
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = AmberCaptain,
+                  contentColor = Color(0xFF1E293B),
+                ),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(54.dp)
+                  .testTag("arrived_at_pickup_button"),
+                shape = RoundedCornerShape(14.dp),
               ) {
-                Column(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                  verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                      imageVector = Icons.Filled.Lock,
-                      contentDescription = null,
-                      tint = MaterialTheme.colorScheme.primary,
-                      modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                      text = strings.enterStartPinLabel,
-                      style = MaterialTheme.typography.titleSmall,
-                      fontWeight = FontWeight.Bold,
-                    )
-                  }
-
-                  OutlinedTextField(
-                    value = enteredPin,
-                    onValueChange = { raw ->
-                      val digits = raw.filter { it.isDigit() }.take(4)
-                      enteredPin = digits
-                      pinError = null
-                    },
-                    placeholder = { Text(strings.startPinHint) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = pinError != null,
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .testTag("start_pin_input"),
-                    shape = RoundedCornerShape(12.dp),
-                  )
-
-                  if (pinError != null) {
-                    Text(
-                      text = pinError!!,
-                      style = MaterialTheme.typography.bodySmall,
-                      color = OfflineRed,
-                      fontWeight = FontWeight.Medium,
-                    )
-                  }
-
-                  Button(
-                    onClick = {
-                      val expectedOtp = ride.rideOtp.trim()
-                      if (expectedOtp.isNotEmpty() && enteredPin.trim() != expectedOtp) {
-                        pinError = strings.pinMismatchError
-                      } else {
-                        pinError = null
-                        onStartRideWithOtp(ride)
-                      }
-                    },
-                    enabled = !isBusy,
-                    colors = ButtonDefaults.buttonColors(
-                      containerColor = AmberCaptain,
-                      contentColor = Color(0xFF1E293B),
-                    ),
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .height(48.dp)
-                      .testTag("verify_start_pin_button"),
-                    shape = RoundedCornerShape(12.dp),
-                  ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(strings.verifyPinAndStartBtn, fontWeight = FontWeight.Bold)
-                  }
-                }
+                Icon(Icons.Filled.LocationOn, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                  text = strings.arrivedAtPickupBtn,
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            } else if (!isRideStarted) {
+              Button(
+                onClick = { onStartRide(ride) },
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = AmberCaptain,
+                  contentColor = Color(0xFF1E293B),
+                ),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(54.dp)
+                  .testTag("start_ride_button"),
+                shape = RoundedCornerShape(14.dp),
+              ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                  text = strings.startRideDirectBtn,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                )
               }
             }
 
             Button(
               onClick = {
-                val expectedOtp = ride.rideOtp.trim()
-                if (!isRideStarted && expectedOtp.isNotEmpty() && enteredPin.trim() != expectedOtp) {
-                  pinError = strings.pinMismatchError
-                } else {
-                  pinError = null
-                  voiceNotePlayer.stop()
-                  onCompleteRide(ride)
-                }
+                voiceNotePlayer.stop()
+                onCompleteRide(ride)
               },
               enabled = !isBusy,
               colors = ButtonDefaults.buttonColors(

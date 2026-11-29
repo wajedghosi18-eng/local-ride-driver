@@ -357,7 +357,6 @@ class DriverRepository(
       firestore.collection(collection).document(ride.id).update(
         mapOf(
           "status" to "started",
-          "otpVerified" to true,
           "driverStatusMessage" to "Trip started",
           "startedAt" to FieldValue.serverTimestamp(),
           "driverUpdatedAt" to FieldValue.serverTimestamp(),
@@ -402,20 +401,27 @@ class DriverRepository(
       val firestore = requireDb()
       requireUserId()
       require(ride.id.isNotBlank()) { "Ride ID must not be blank" }
-      require(newStatus in setOf("started", "completed", "cancelled")) { "Invalid target status" }
+      require(newStatus in setOf("arrived", "started", "completed", "cancelled")) { "Invalid target status" }
       val statusMessage = when (newStatus) {
+        "arrived" -> "Captain has arrived at pickup"
         "started" -> "Trip started"
         "completed" -> "Ride completed"
         else -> "Ride cancelled"
       }
-      firestore.collection(collection).document(ride.id).update(
-        mapOf(
-          "status" to newStatus,
-          "driverStatusMessage" to statusMessage,
-          "driverUpdatedAt" to FieldValue.serverTimestamp(),
-          "updatedAt" to FieldValue.serverTimestamp(),
-        )
-      ).await()
+      val updates = mutableMapOf<String, Any>(
+        "status" to newStatus,
+        "driverStatusMessage" to statusMessage,
+        "driverUpdatedAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      if (newStatus == "arrived") {
+        updates["arrivedAt"] = FieldValue.serverTimestamp()
+      } else if (newStatus == "started") {
+        updates["startedAt"] = FieldValue.serverTimestamp()
+      } else if (newStatus == "completed") {
+        updates["completedAt"] = FieldValue.serverTimestamp()
+      }
+      firestore.collection(collection).document(ride.id).update(updates).await()
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -529,14 +535,22 @@ class DriverRepository(
       val firestore = requireDb()
       val uid = requireUserId()
       require(rideId.isNotBlank() && voiceBase64.isNotBlank()) { "Voice note must not be blank" }
+      val cleanAudio = voiceBase64.trim()
+      val formattedDataUri = if (cleanAudio.startsWith("data:", ignoreCase = true)) {
+        cleanAudio
+      } else {
+        "data:audio/mp4;base64,$cleanAudio"
+      }
       val payload = mapOf(
         "senderId" to uid,
         "senderRole" to "driver",
         "senderName" to driver.fullName.take(100),
         "type" to "voice",
         "text" to "🎤 Voice Note (${durationSec}s)",
-        "voiceBase64" to voiceBase64,
-        "audioBase64" to voiceBase64,
+        "audioUrl" to formattedDataUri,
+        "audioData" to formattedDataUri,
+        "voiceBase64" to formattedDataUri,
+        "audioBase64" to formattedDataUri,
         "durationSec" to durationSec.coerceAtLeast(1),
         "createdAt" to FieldValue.serverTimestamp(),
       )
@@ -559,7 +573,7 @@ class DriverRepository(
     val text = listOf("text", "message", "body", "content")
       .firstNotNullOfOrNull { key -> (data[key] as? String)?.trim()?.takeIf { it.isNotEmpty() } }
       .orEmpty()
-    val voiceBase64 = listOf("voiceBase64", "audioBase64", "voiceData")
+    val voiceBase64 = listOf("audioData", "voiceBase64", "audioBase64", "voiceData")
       .firstNotNullOfOrNull { key -> (data[key] as? String)?.trim()?.takeIf { it.isNotEmpty() } }
       .orEmpty()
     val voiceUrl = listOf("voiceUrl", "audioUrl", "voiceNoteUrl", "mediaUrl")

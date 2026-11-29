@@ -428,8 +428,8 @@ class VoiceNoteRecorder(private val context: Context) {
         setAudioSource(MediaRecorder.AudioSource.MIC)
         setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
         setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-        setAudioEncodingBitRate(24000)
-        setAudioSamplingRate(16000)
+        setAudioEncodingBitRate(64000)
+        setAudioSamplingRate(44100)
         setMaxDuration(30_000)
         setOutputFile(file.absolutePath)
         prepare()
@@ -469,8 +469,8 @@ class VoiceNoteRecorder(private val context: Context) {
         Log.w("VoiceNoteRecorder", "Voice note too large (${bytes.size} bytes)")
         return@withContext null
       }
-      val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-      b64 to elapsedSec
+      val dataUri = "data:audio/mp4;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+      dataUri to elapsedSec
     } catch (e: Exception) {
       Log.w("VoiceNoteRecorder", "Failed to encode voice note: ${e.message}")
       runCatching { file.delete() }
