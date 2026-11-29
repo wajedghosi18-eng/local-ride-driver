@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.R
 import com.example.auth.GoogleAuthHelper
 import com.example.model.DriverAppVersion
+import com.example.model.RideMessage
 import com.example.model.TotoDriver
 import com.example.model.TotoRide
 import com.google.firebase.Firebase
@@ -424,6 +425,171 @@ class DriverRepository(
     }
   }
 
+  fun observeRideById(rideId: String): Flow<TotoRide?> = callbackFlow {
+    val firestore = requireDb()
+    requireUserId()
+    if (rideId.isBlank()) {
+      trySend(null)
+      awaitClose {}
+      return@callbackFlow
+    }
+    val registration = firestore.collection(COLLECTION_RIDE_BOOKINGS)
+      .document(rideId)
+      .addSnapshotListener { snapshot, error ->
+        if (error != null) {
+          Log.w(TAG, "Active ride listener warning on $COLLECTION_RIDE_BOOKINGS/$rideId: ${error.message}")
+          return@addSnapshotListener
+        }
+        if (snapshot == null || !snapshot.exists()) {
+          trySend(null)
+        } else {
+          trySend(parseRideDocument(snapshot, COLLECTION_RIDE_BOOKINGS))
+        }
+      }
+    awaitClose {
+      runCatching { registration.remove() }
+    }
+  }
+
+  fun observeRideMessages(rideId: String): Flow<List<RideMessage>> = callbackFlow {
+    val firestore = requireDb()
+    requireUserId()
+    if (rideId.isBlank()) {
+      trySend(emptyList())
+      awaitClose {}
+      return@callbackFlow
+    }
+    val path = "$COLLECTION_RIDE_BOOKINGS/$rideId/$SUBCOLLECTION_MESSAGES"
+    val registration = firestore.collection(COLLECTION_RIDE_BOOKINGS)
+      .document(rideId)
+      .collection(SUBCOLLECTION_MESSAGES)
+      .addSnapshotListener { snapshot, error ->
+        if (error != null) {
+          Log.w(TAG, "Messages listener warning on $path: ${error.message}")
+          handleFirestoreError(error, OperationType.LIST, path)
+          trySend(emptyList())
+          return@addSnapshotListener
+        }
+        if (snapshot == null) return@addSnapshotListener
+        val list = snapshot.documents.mapNotNull { doc ->
+          parseRideMessage(doc)
+        }.sortedWith(
+          compareBy<RideMessage> { it.createdAt?.seconds ?: Long.MAX_VALUE }
+            .thenBy { it.createdAt?.nanoseconds ?: Int.MAX_VALUE }
+        )
+        trySend(list)
+      }
+    awaitClose {
+      runCatching { registration.remove() }
+    }
+  }
+
+  suspend fun sendRideTextMessage(
+    rideId: String,
+    driver: TotoDriver,
+    text: String,
+  ): Result<Unit> {
+    val path = "$COLLECTION_RIDE_BOOKINGS/$rideId/$SUBCOLLECTION_MESSAGES"
+    return try {
+      val firestore = requireDb()
+      val uid = requireUserId()
+      val clean = text.trim()
+      require(rideId.isNotBlank() && clean.isNotEmpty()) { "Message must not be blank" }
+      val payload = mapOf(
+        "senderId" to uid,
+        "senderRole" to "driver",
+        "senderName" to driver.fullName.take(100),
+        "type" to "text",
+        "text" to clean.take(1000),
+        "message" to clean.take(1000),
+        "createdAt" to FieldValue.serverTimestamp(),
+      )
+      firestore.collection(COLLECTION_RIDE_BOOKINGS)
+        .document(rideId)
+        .collection(SUBCOLLECTION_MESSAGES)
+        .add(payload)
+        .await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun sendRideVoiceMessage(
+    rideId: String,
+    driver: TotoDriver,
+    voiceBase64: String,
+    durationSec: Int,
+  ): Result<Unit> {
+    val path = "$COLLECTION_RIDE_BOOKINGS/$rideId/$SUBCOLLECTION_MESSAGES"
+    return try {
+      val firestore = requireDb()
+      val uid = requireUserId()
+      require(rideId.isNotBlank() && voiceBase64.isNotBlank()) { "Voice note must not be blank" }
+      val payload = mapOf(
+        "senderId" to uid,
+        "senderRole" to "driver",
+        "senderName" to driver.fullName.take(100),
+        "type" to "voice",
+        "text" to "🎤 Voice Note (${durationSec}s)",
+        "voiceBase64" to voiceBase64,
+        "audioBase64" to voiceBase64,
+        "durationSec" to durationSec.coerceAtLeast(1),
+        "createdAt" to FieldValue.serverTimestamp(),
+      )
+      firestore.collection(COLLECTION_RIDE_BOOKINGS)
+        .document(rideId)
+        .collection(SUBCOLLECTION_MESSAGES)
+        .add(payload)
+        .await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, path)
+      Result.failure(e)
+    }
+  }
+
+  private fun parseRideMessage(doc: DocumentSnapshot): RideMessage? {
+    val data = doc.data ?: return null
+    val text = listOf("text", "message", "body", "content")
+      .firstNotNullOfOrNull { key -> (data[key] as? String)?.trim()?.takeIf { it.isNotEmpty() } }
+      .orEmpty()
+    val voiceBase64 = listOf("voiceBase64", "audioBase64", "voiceData")
+      .firstNotNullOfOrNull { key -> (data[key] as? String)?.trim()?.takeIf { it.isNotEmpty() } }
+      .orEmpty()
+    val voiceUrl = listOf("voiceUrl", "audioUrl", "voiceNoteUrl", "mediaUrl")
+      .firstNotNullOfOrNull { key -> (data[key] as? String)?.trim()?.takeIf { it.isNotEmpty() } }
+      .orEmpty()
+    val rawType = (data["type"] as? String)?.trim()?.lowercase().orEmpty()
+    val resolvedType = if (voiceBase64.isNotEmpty() || voiceUrl.isNotEmpty() || rawType == "voice" || rawType == "audio") {
+      "voice"
+    } else {
+      "text"
+    }
+    val senderRole = listOf("senderRole", "role", "senderType")
+      .firstNotNullOfOrNull { key -> (data[key] as? String)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } }
+      ?: "passenger"
+    val createdAt = parseTimestamp(data["createdAt"] ?: data["timestamp"] ?: data["sentAt"])
+      ?: doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+    return RideMessage(
+      id = doc.id,
+      senderId = (data["senderId"] as? String)?.trim().orEmpty(),
+      senderRole = senderRole,
+      senderName = (data["senderName"] as? String)?.trim().orEmpty(),
+      type = resolvedType,
+      text = text,
+      voiceBase64 = voiceBase64,
+      voiceUrl = voiceUrl,
+      durationSec = (data["durationSec"] as? Number)?.toInt() ?: 0,
+      createdAt = createdAt,
+    )
+  }
+
   private fun parseIncomingRideIfEligible(
     doc: DocumentSnapshot,
     uid: String,
@@ -516,16 +682,16 @@ class DriverRepository(
 
   private fun extractCoordinate(data: Map<String, Any>, isLat: Boolean): Double {
     val keys = if (isLat) {
-      listOf("pickupLat", "lat", "pickup_lat", "originLat")
+      listOf("pickupLat", "customerLat", "passengerLat", "lat", "pickup_lat", "originLat")
     } else {
-      listOf("pickupLng", "lng", "pickup_lng", "originLng", "lon", "pickupLon")
+      listOf("pickupLng", "customerLng", "passengerLng", "lng", "pickup_lng", "originLng", "lon", "pickupLon")
     }
     for (key in keys) {
       val value = data[key]
       val parsed = (value as? Number)?.toDouble() ?: (value as? String)?.toDoubleOrNull()
-      if (parsed != null) return parsed
+      if (parsed != null && parsed != 0.0) return parsed
     }
-    val nested = listOf("pickupCoords", "pickupLocationCoords", "pickupPoint", "location")
+    val nested = listOf("pickupCoords", "pickupLocationCoords", "pickupPoint", "customerLocation", "location")
       .firstNotNullOfOrNull { data[it] }
     if (nested is GeoPoint) {
       return if (isLat) nested.latitude else nested.longitude
@@ -535,7 +701,7 @@ class DriverRepository(
       for (k in nestedKeys) {
         val v = nested[k]
         val parsed = (v as? Number)?.toDouble() ?: (v as? String)?.toDoubleOrNull()
-        if (parsed != null) return parsed
+        if (parsed != null && parsed != 0.0) return parsed
       }
     }
     return 0.0
@@ -583,6 +749,7 @@ class DriverRepository(
     const val COLLECTION_DRIVERS = "toto_drivers"
     const val COLLECTION_RIDES = "toto_rides"
     const val COLLECTION_RIDE_BOOKINGS = "ride_bookings"
+    const val SUBCOLLECTION_MESSAGES = "messages"
     private val PENDING_STATUSES = setOf("searching", "pending", "requested")
     const val COLLECTION_APP_SETTINGS = "app_settings"
     const val DOC_DRIVER_APP_VERSION = "driver_app_version"

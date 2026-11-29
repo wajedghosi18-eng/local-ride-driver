@@ -226,6 +226,8 @@ private fun AuthenticatedDriverRoot(
   val driverProfileState by viewModel.driverProfileState.collectAsStateWithLifecycle()
   val pendingRidesState by viewModel.pendingRidesState.collectAsStateWithLifecycle()
   val myRidesState by viewModel.myRidesState.collectAsStateWithLifecycle()
+  val liveActiveRide by viewModel.activeRideState.collectAsStateWithLifecycle()
+  val activeRideMessages by viewModel.activeRideMessagesState.collectAsStateWithLifecycle()
   val language by viewModel.language.collectAsStateWithLifecycle()
   val updateVersion by viewModel.updateVersionToShow.collectAsStateWithLifecycle()
   val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
@@ -391,6 +393,8 @@ private fun AuthenticatedDriverRoot(
                     strings = strings,
                     pendingRidesState = pendingRidesState,
                     myRidesState = myRidesState,
+                    liveActiveRide = liveActiveRide,
+                    activeRideMessages = activeRideMessages,
                     isBusy = isBusy,
                     onToggleOnline = { online, lat, lng ->
                       viewModel.toggleOnline(online, lat, lng)
@@ -406,6 +410,12 @@ private fun AuthenticatedDriverRoot(
                     },
                     onCompleteRide = { ride ->
                       viewModel.updateRideStatus(ride, "completed")
+                    },
+                    onSendTextMessage = { ride, text ->
+                      viewModel.sendRideTextMessage(ride, driver, text)
+                    },
+                    onSendVoiceMessage = { ride, voiceBase64, durationSec ->
+                      viewModel.sendRideVoiceMessage(ride, driver, voiceBase64, durationSec)
                     },
                   )
                   1 -> MyRidesTab(

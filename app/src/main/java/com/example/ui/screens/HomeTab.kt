@@ -89,6 +89,21 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+import android.widget.Toast
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.model.RideMessage
+import com.example.util.VoiceNoteRecorder
+
 @Composable
 fun HomeTab(
   driver: TotoDriver,
@@ -96,17 +111,22 @@ fun HomeTab(
   strings: AppStrings,
   pendingRidesState: UiState<List<TotoRide>>,
   myRidesState: UiState<List<TotoRide>>,
+  liveActiveRide: TotoRide?,
+  activeRideMessages: List<RideMessage>,
   isBusy: Boolean,
   onToggleOnline: (Boolean, Double, Double) -> Unit,
   onAcceptRide: (TotoRide) -> Unit,
   onStartRideWithOtp: (TotoRide) -> Unit,
   onRejectRide: (TotoRide) -> Unit,
   onCompleteRide: (TotoRide) -> Unit,
+  onSendTextMessage: (TotoRide, String) -> Unit,
+  onSendVoiceMessage: (TotoRide, String, Int) -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val ringtonePlayer = remember(context) { RideRingtonePlayer(context) }
   val voiceNotePlayer = remember { VoiceNotePlayer() }
+  val voiceNoteRecorder = remember(context) { VoiceNoteRecorder(context) }
   var playingRideId by remember { mutableStateOf<String?>(null) }
   var lastAlertedRideKey by remember { mutableStateOf<String?>(null) }
 
@@ -114,11 +134,20 @@ fun HomeTab(
     onDispose {
       ringtonePlayer.stop()
       voiceNotePlayer.stop()
+      voiceNoteRecorder.cancelRecording()
     }
   }
 
-  val activeRide = (myRidesState as? UiState.Success)?.data
+  val fallbackActiveRide = (myRidesState as? UiState.Success)?.data
     ?.firstOrNull { it.status.lowercase() in setOf("accepted", "started", "ongoing", "in_progress") }
+
+  val activeRide = if (liveActiveRide != null &&
+    liveActiveRide.status.lowercase() in setOf("accepted", "started", "ongoing", "in_progress")
+  ) {
+    liveActiveRide
+  } else {
+    fallbackActiveRide
+  }
 
   val nextPendingRide = if (driver.online && activeRide == null) {
     (pendingRidesState as? UiState.Success)?.data?.firstOrNull()
@@ -384,6 +413,54 @@ fun HomeTab(
               distanceLabel = formatDistanceText(driver.lat, driver.lng, ride.pickupLat, ride.pickupLng),
             )
 
+            if (ride.pickupLat != 0.0 || ride.pickupLng != 0.0) {
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = OnlineGreenSurface,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  text = "${strings.livePassengerGpsPrefix} ${"%.5f".format(ride.pickupLat)}, ${"%.5f".format(ride.pickupLng)}",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = Color(0xFF14532D),
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+              }
+            }
+
+            // 1-Tap Google Maps Turn-by-Turn Navigation Button
+            Button(
+              onClick = {
+                val launched = MediaAndLocationUtils.launchGoogleMapsNavigation(
+                  context = context,
+                  pickupLat = ride.pickupLat,
+                  pickupLng = ride.pickupLng,
+                  pickupAddress = ride.pickupVillage,
+                )
+                if (!launched) {
+                  Toast.makeText(context, strings.mapsLaunchFailedNote, Toast.LENGTH_SHORT).show()
+                }
+              },
+              colors = ButtonDefaults.buttonColors(
+                containerColor = OnlineGreen,
+                contentColor = Color.White,
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .testTag("navigate_google_maps_button"),
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              Icon(Icons.Filled.Navigation, contentDescription = null)
+              Spacer(Modifier.width(8.dp))
+              Text(
+                text = strings.navigateGoogleMapsBtn,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+
             VoiceNotePlayerRow(
               voiceNoteUrl = ride.voiceNoteUrl,
               isPlaying = playingRideId == ride.id,
@@ -391,11 +468,25 @@ fun HomeTab(
               onTogglePlay = {
                 voiceNotePlayer.togglePlay(
                   url = ride.voiceNoteUrl,
+                  context = context,
                   onStateChanged = { isPlaying ->
                     playingRideId = if (isPlaying) ride.id else null
                   },
                 )
               },
+            )
+
+            // In-app Voice Note (🎤) & SMS/Call bar connected to ride_bookings/{rideId}/messages
+            RideCommunicationSection(
+              ride = ride,
+              messages = activeRideMessages,
+              strings = strings,
+              voiceNotePlayer = voiceNotePlayer,
+              voiceNoteRecorder = voiceNoteRecorder,
+              playingId = playingRideId,
+              onPlayingChanged = { playingRideId = it },
+              onSendText = { msgText -> onSendTextMessage(ride, msgText) },
+              onSendVoice = { b64, sec -> onSendVoiceMessage(ride, b64, sec) },
             )
 
             if (!isRideStarted) {
@@ -842,6 +933,289 @@ fun RideRouteDetails(
               style = MaterialTheme.typography.bodyLarge,
               fontWeight = FontWeight.SemiBold,
             )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RideCommunicationSection(
+  ride: TotoRide,
+  messages: List<RideMessage>,
+  strings: AppStrings,
+  voiceNotePlayer: VoiceNotePlayer,
+  voiceNoteRecorder: VoiceNoteRecorder,
+  playingId: String?,
+  onPlayingChanged: (String?) -> Unit,
+  onSendText: (String) -> Unit,
+  onSendVoice: (String, Int) -> Unit,
+) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  var messageDraft by remember(ride.id) { mutableStateOf("") }
+  var isRecording by remember(ride.id) { mutableStateOf(false) }
+
+  fun beginVoiceRecording() {
+    voiceNotePlayer.stop()
+    onPlayingChanged(null)
+    if (voiceNoteRecorder.startRecording()) {
+      isRecording = true
+    } else {
+      Toast.makeText(context, strings.voiceNoteMicPermissionDenied, Toast.LENGTH_SHORT).show()
+    }
+  }
+
+  val micPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission()
+  ) { granted ->
+    if (granted) {
+      beginVoiceRecording()
+    } else {
+      Toast.makeText(context, strings.voiceNoteMicPermissionDenied, Toast.LENGTH_SHORT).show()
+    }
+  }
+
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = MaterialTheme.colorScheme.surface,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(12.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      // Quick Call & SMS Bar
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        OutlinedButton(
+          onClick = {
+            if (!MediaAndLocationUtils.launchDialer(context, ride.passengerPhone)) {
+              Toast.makeText(context, strings.phoneUnavailableNote, Toast.LENGTH_SHORT).show()
+            }
+          },
+          modifier = Modifier
+            .weight(1f)
+            .minimumInteractiveComponentSize()
+            .testTag("call_customer_button"),
+          shape = RoundedCornerShape(12.dp),
+        ) {
+          Icon(Icons.Filled.Call, contentDescription = strings.callCustomerBtn, tint = OnlineGreen)
+          Spacer(Modifier.width(6.dp))
+          Text(strings.callCustomerBtn, fontWeight = FontWeight.Bold)
+        }
+
+        OutlinedButton(
+          onClick = {
+            val smsBody = "Hi ${ride.passengerName}, I accepted your ride and am on the way."
+            if (!MediaAndLocationUtils.launchSms(context, ride.passengerPhone, smsBody)) {
+              Toast.makeText(context, strings.phoneUnavailableNote, Toast.LENGTH_SHORT).show()
+            }
+          },
+          modifier = Modifier
+            .weight(1f)
+            .minimumInteractiveComponentSize()
+            .testTag("sms_customer_button"),
+          shape = RoundedCornerShape(12.dp),
+        ) {
+          Icon(Icons.Filled.Sms, contentDescription = strings.smsCustomerBtn, tint = MaterialTheme.colorScheme.primary)
+          Spacer(Modifier.width(6.dp))
+          Text(strings.smsCustomerBtn, fontWeight = FontWeight.Bold)
+        }
+      }
+
+      Text(
+        text = strings.chatAndVoiceTitle,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+
+      if (messages.isNotEmpty()) {
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          messages.takeLast(6).forEach { msg ->
+            val isDriverMsg = msg.senderRole.equals("driver", ignoreCase = true)
+            val hasVoice = msg.type == "voice" || msg.voiceBase64.isNotBlank() || msg.voiceUrl.isNotBlank()
+            val msgPlayKey = "msg_${msg.id}"
+            val isThisPlaying = playingId == msgPlayKey
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = if (isDriverMsg) Arrangement.End else Arrangement.Start,
+            ) {
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (isDriverMsg) OnlineGreenSurface else MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.widthIn(max = 260.dp),
+              ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                  Text(
+                    text = if (isDriverMsg) strings.youLabel else (msg.senderName.ifBlank { ride.passengerName }),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isDriverMsg) Color(0xFF14532D) else MaterialTheme.colorScheme.primary,
+                  )
+                  if (hasVoice) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      FilledIconButton(
+                        onClick = {
+                          voiceNotePlayer.togglePlay(
+                            url = msg.voiceUrl,
+                            base64Audio = msg.voiceBase64,
+                            context = context,
+                            key = msgPlayKey,
+                            onStateChanged = { active ->
+                              onPlayingChanged(if (active) msgPlayKey else null)
+                            },
+                          )
+                        },
+                        modifier = Modifier.size(36.dp),
+                      ) {
+                        Icon(
+                          imageVector = if (isThisPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                          contentDescription = strings.playVoiceNote,
+                          modifier = Modifier.size(18.dp),
+                        )
+                      }
+                      Icon(
+                        imageVector = Icons.Filled.GraphicEq,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                      )
+                      Text(
+                        text = msg.text.ifBlank { "🎤 Voice (${msg.durationSec.coerceAtLeast(1)}s)" },
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                  } else {
+                    Text(
+                      text = msg.text,
+                      style = MaterialTheme.typography.bodyMedium,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (isRecording) {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = OfflineRedSurface,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = strings.recordingVoiceLabel,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = OfflineRed,
+              modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(
+              onClick = {
+                isRecording = false
+                scope.launch {
+                  val recorded = voiceNoteRecorder.stopAndEncodeBase64()
+                  if (recorded != null) {
+                    onSendVoice(recorded.first, recorded.second)
+                  }
+                }
+              },
+              colors = ButtonDefaults.buttonColors(
+                containerColor = OfflineRed,
+                contentColor = Color.White,
+              ),
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("stop_send_voice_button"),
+              shape = RoundedCornerShape(10.dp),
+            ) {
+              Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(4.dp))
+              Text(strings.stopAndSendVoiceBtn, style = MaterialTheme.typography.labelMedium)
+            }
+          }
+        }
+      } else {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedTextField(
+            value = messageDraft,
+            onValueChange = { messageDraft = it },
+            placeholder = { Text(strings.messageInputHint) },
+            singleLine = true,
+            modifier = Modifier
+              .weight(1f)
+              .testTag("ride_message_input"),
+            shape = RoundedCornerShape(12.dp),
+          )
+          FilledIconButton(
+            onClick = {
+              val hasMic = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO,
+              ) == PackageManager.PERMISSION_GRANTED
+              if (hasMic) {
+                beginVoiceRecording()
+              } else {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+              }
+            },
+            colors = IconButtonDefaults.filledIconButtonColors(
+              containerColor = AmberCaptain,
+              contentColor = Color(0xFF1E293B),
+            ),
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("record_voice_note_button"),
+          ) {
+            Icon(Icons.Filled.Mic, contentDescription = strings.chatAndVoiceTitle)
+          }
+          FilledIconButton(
+            onClick = {
+              val text = messageDraft.trim()
+              if (text.isNotEmpty()) {
+                onSendText(text)
+                messageDraft = ""
+              }
+            },
+            enabled = messageDraft.isNotBlank(),
+            colors = IconButtonDefaults.filledIconButtonColors(
+              containerColor = OnlineGreen,
+              contentColor = Color.White,
+            ),
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("send_ride_message_button"),
+          ) {
+            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = strings.messageInputHint)
           }
         }
       }

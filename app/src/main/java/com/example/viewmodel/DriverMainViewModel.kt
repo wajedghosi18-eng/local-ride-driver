@@ -8,6 +8,7 @@ import com.example.data.DriverPrefs
 import com.example.data.DriverRepository
 import com.example.model.AppLanguage
 import com.example.model.DriverAppVersion
+import com.example.model.RideMessage
 import com.example.model.TotoDriver
 import com.example.model.TotoRide
 import com.example.model.UiState
@@ -114,6 +115,48 @@ class DriverMainViewModel(
         initialValue = UiState.Loading,
       )
 
+  @OptIn(ExperimentalCoroutinesApi::class)
+  val activeRideState: StateFlow<TotoRide?> =
+    myRidesState
+      .map { state ->
+        (state as? UiState.Success)?.data?.firstOrNull {
+          it.status.lowercase() in setOf("accepted", "started", "ongoing", "in_progress")
+        }?.id
+      }
+      .distinctUntilChanged()
+      .flatMapLatest { activeId ->
+        if (activeId.isNullOrBlank()) {
+          flowOf(null)
+        } else {
+          repository.observeRideById(activeId)
+            .catch { emit(null) }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = null,
+      )
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  val activeRideMessagesState: StateFlow<List<RideMessage>> =
+    activeRideState
+      .map { it?.id }
+      .distinctUntilChanged()
+      .flatMapLatest { activeId ->
+        if (activeId.isNullOrBlank()) {
+          flowOf(emptyList())
+        } else {
+          repository.observeRideMessages(activeId)
+            .catch { emit(emptyList()) }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = emptyList(),
+      )
+
   private val _language = MutableStateFlow(prefs.getLanguage())
   val language: StateFlow<AppLanguage> = _language.asStateFlow()
 
@@ -203,6 +246,31 @@ class DriverMainViewModel(
       _isBusy.value = false
       res.onFailure { err ->
         _feedback.emit(err.localizedMessage ?: "Failed to update ride status")
+      }
+    }
+  }
+
+  fun sendRideTextMessage(ride: TotoRide, driver: TotoDriver, text: String) {
+    val clean = text.trim()
+    if (clean.isEmpty()) return
+    viewModelScope.launch {
+      val res = repository.sendRideTextMessage(ride.id, driver, clean)
+      res.onFailure { err ->
+        _feedback.emit(err.localizedMessage ?: "Failed to send message")
+      }
+    }
+  }
+
+  fun sendRideVoiceMessage(
+    ride: TotoRide,
+    driver: TotoDriver,
+    voiceBase64: String,
+    durationSec: Int,
+  ) {
+    viewModelScope.launch {
+      val res = repository.sendRideVoiceMessage(ride.id, driver, voiceBase64, durationSec)
+      res.onFailure { err ->
+        _feedback.emit(err.localizedMessage ?: "Failed to send voice note")
       }
     }
   }

@@ -1,12 +1,15 @@
 package com.example.util
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.location.Geocoder
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.MediaRecorder
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
@@ -151,6 +154,87 @@ object MediaAndLocationUtils {
       null
     }
   }
+
+  fun launchGoogleMapsNavigation(
+    context: Context,
+    pickupLat: Double,
+    pickupLng: Double,
+    pickupAddress: String,
+  ): Boolean {
+    val hasCoords = pickupLat != 0.0 || pickupLng != 0.0
+    val navUri = if (hasCoords) {
+      Uri.parse("google.navigation:q=$pickupLat,$pickupLng")
+    } else {
+      Uri.parse("google.navigation:q=${Uri.encode(pickupAddress.ifBlank { "Pickup" })}")
+    }
+
+    val mapsIntent = Intent(Intent.ACTION_VIEW, navUri).apply {
+      setPackage("com.google.android.apps.maps")
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+      context.startActivity(mapsIntent)
+      return true
+    } catch (_: ActivityNotFoundException) {
+    } catch (_: Exception) {
+    }
+
+    val genericNavIntent = Intent(Intent.ACTION_VIEW, navUri).apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+      context.startActivity(genericNavIntent)
+      return true
+    } catch (_: Exception) {
+    }
+
+    val destinationQuery = if (hasCoords) {
+      "$pickupLat,$pickupLng"
+    } else {
+      Uri.encode(pickupAddress.ifBlank { "Pickup" })
+    }
+    val webUri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$destinationQuery&travelmode=driving")
+    return try {
+      context.startActivity(Intent(Intent.ACTION_VIEW, webUri).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      })
+      true
+    } catch (e: Exception) {
+      Log.w(TAG, "Failed to launch Google Maps navigation: ${e.message}")
+      false
+    }
+  }
+
+  fun launchDialer(context: Context, phone: String): Boolean {
+    val clean = phone.trim()
+    if (clean.isEmpty()) return false
+    return try {
+      val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean")).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      context.startActivity(intent)
+      true
+    } catch (e: Exception) {
+      Log.w(TAG, "Failed to open dialer: ${e.message}")
+      false
+    }
+  }
+
+  fun launchSms(context: Context, phone: String, body: String = ""): Boolean {
+    val clean = phone.trim()
+    if (clean.isEmpty()) return false
+    return try {
+      val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$clean")).apply {
+        if (body.isNotBlank()) putExtra("sms_body", body)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      context.startActivity(intent)
+      true
+    } catch (e: Exception) {
+      Log.w(TAG, "Failed to open SMS app: ${e.message}")
+      false
+    }
+  }
 }
 
 class RideRingtonePlayer(private val context: Context) {
@@ -243,25 +327,42 @@ class RideRingtonePlayer(private val context: Context) {
 
 class VoiceNotePlayer {
   private var mediaPlayer: MediaPlayer? = null
-  private var currentUrl: String? = null
+  private var currentKey: String? = null
+  private var tempAudioFile: File? = null
 
   fun togglePlay(
-    url: String,
+    url: String = "",
+    base64Audio: String = "",
+    context: Context? = null,
+    key: String = url.ifBlank { base64Audio.take(32) },
     onStateChanged: (Boolean) -> Unit,
     onError: () -> Unit = {},
   ) {
-    if (url.isBlank()) {
+    if (url.isBlank() && base64Audio.isBlank()) {
       onError()
       return
     }
-    if (currentUrl == url && mediaPlayer?.isPlaying == true) {
+    if (currentKey == key && mediaPlayer?.isPlaying == true) {
       stop()
       onStateChanged(false)
       return
     }
     stop()
     try {
-      currentUrl = url
+      currentKey = key
+      val dataSourcePath: String = if (url.isNotBlank() && !url.startsWith("data:", ignoreCase = true)) {
+        url
+      } else {
+        val rawB64 = base64Audio.ifBlank { url }.substringAfter("base64,", base64Audio.ifBlank { url })
+        val audioBytes = Base64.decode(rawB64, Base64.DEFAULT)
+        val dir = (context?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: "/tmp"))
+          .let { File(it, "voice_playback").apply { mkdirs() } }
+        val file = File(dir, "play_${System.currentTimeMillis()}.m4a")
+        file.writeBytes(audioBytes)
+        tempAudioFile = file
+        file.absolutePath
+      }
+
       mediaPlayer = MediaPlayer().apply {
         setAudioAttributes(
           AudioAttributes.Builder()
@@ -269,7 +370,7 @@ class VoiceNotePlayer {
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .build()
         )
-        setDataSource(url)
+        setDataSource(dataSourcePath)
         setOnPreparedListener {
           it.start()
           onStateChanged(true)
@@ -300,6 +401,94 @@ class VoiceNotePlayer {
     } catch (_: Exception) {
     }
     mediaPlayer = null
-    currentUrl = null
+    currentKey = null
+    runCatching { tempAudioFile?.delete() }
+    tempAudioFile = null
+  }
+}
+
+class VoiceNoteRecorder(private val context: Context) {
+  private var recorder: MediaRecorder? = null
+  private var outputFile: File? = null
+  private var startedAtMs: Long = 0L
+
+  @Suppress("DEPRECATION")
+  fun startRecording(): Boolean {
+    return try {
+      cancelRecording()
+      val dir = File(context.cacheDir, "voice_notes").apply { mkdirs() }
+      val file = File(dir, "driver_voice_${System.currentTimeMillis()}.m4a")
+      outputFile = file
+      val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        MediaRecorder(context.applicationContext)
+      } else {
+        MediaRecorder()
+      }
+      rec.apply {
+        setAudioSource(MediaRecorder.AudioSource.MIC)
+        setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+        setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+        setAudioEncodingBitRate(24000)
+        setAudioSamplingRate(16000)
+        setMaxDuration(30_000)
+        setOutputFile(file.absolutePath)
+        prepare()
+        start()
+      }
+      recorder = rec
+      startedAtMs = System.currentTimeMillis()
+      true
+    } catch (e: Exception) {
+      Log.w("VoiceNoteRecorder", "Failed to start recording: ${e.message}")
+      cancelRecording()
+      false
+    }
+  }
+
+  suspend fun stopAndEncodeBase64(): Pair<String, Int>? = withContext(Dispatchers.IO) {
+    val rec = recorder
+    val file = outputFile
+    val elapsedSec = ((System.currentTimeMillis() - startedAtMs) / 1000L).toInt().coerceAtLeast(1)
+    recorder = null
+    outputFile = null
+    try {
+      rec?.stop()
+    } catch (_: Exception) {
+    }
+    try {
+      rec?.release()
+    } catch (_: Exception) {
+    }
+    if (file == null || !file.exists() || file.length() <= 0L) {
+      return@withContext null
+    }
+    try {
+      val bytes = file.readBytes()
+      runCatching { file.delete() }
+      if (bytes.size > 450_000) {
+        Log.w("VoiceNoteRecorder", "Voice note too large (${bytes.size} bytes)")
+        return@withContext null
+      }
+      val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+      b64 to elapsedSec
+    } catch (e: Exception) {
+      Log.w("VoiceNoteRecorder", "Failed to encode voice note: ${e.message}")
+      runCatching { file.delete() }
+      null
+    }
+  }
+
+  fun cancelRecording() {
+    try {
+      recorder?.stop()
+    } catch (_: Exception) {
+    }
+    try {
+      recorder?.release()
+    } catch (_: Exception) {
+    }
+    recorder = null
+    runCatching { outputFile?.delete() }
+    outputFile = null
   }
 }

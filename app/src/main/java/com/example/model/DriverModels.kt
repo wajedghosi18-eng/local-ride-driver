@@ -174,6 +174,21 @@ data class TotoRide(
 
 @Keep
 @IgnoreExtraProperties
+data class RideMessage(
+  @DocumentId val id: String = "",
+  val senderId: String = "",
+  val senderRole: String = "driver",
+  val senderName: String = "",
+  val type: String = "text",
+  val text: String = "",
+  val voiceBase64: String = "",
+  val voiceUrl: String = "",
+  val durationSec: Int = 0,
+  val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
 data class DriverAppVersion(
   val latestVersionCode: Long = 1L,
   val latestVersionName: String = "",
