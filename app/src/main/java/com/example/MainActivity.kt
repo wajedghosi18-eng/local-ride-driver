@@ -59,6 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ai.configureAppCheck
 import com.example.auth.GoogleAuthHelper
 import com.example.data.DriverPrefs
 import com.example.data.DriverRepository
@@ -87,6 +88,8 @@ class MainActivity : ComponentActivity() {
       if (FirebaseApp.getApps(this).isEmpty()) {
         GoogleAuthHelper.ensureFirebaseInitialized(this)
       }
+      // Configure App Check with launch intent before rendering UI or ViewModels.
+      configureAppCheck(this, intent)
     } catch (e: Exception) {
       e.printStackTrace()
     }
@@ -228,6 +231,7 @@ private fun AuthenticatedDriverRoot(
   val myRidesState by viewModel.myRidesState.collectAsStateWithLifecycle()
   val liveActiveRide by viewModel.activeRideState.collectAsStateWithLifecycle()
   val activeRideMessages by viewModel.activeRideMessagesState.collectAsStateWithLifecycle()
+  val rideTranslations by viewModel.rideTranslations.collectAsStateWithLifecycle()
   val language by viewModel.language.collectAsStateWithLifecycle()
   val updateVersion by viewModel.updateVersionToShow.collectAsStateWithLifecycle()
   val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
@@ -395,6 +399,7 @@ private fun AuthenticatedDriverRoot(
                     myRidesState = myRidesState,
                     liveActiveRide = liveActiveRide,
                     activeRideMessages = activeRideMessages,
+                    rideTranslations = rideTranslations,
                     isBusy = isBusy,
                     onToggleOnline = { online, lat, lng ->
                       viewModel.toggleOnline(online, lat, lng)
@@ -402,20 +407,14 @@ private fun AuthenticatedDriverRoot(
                     onAcceptRide = { ride ->
                       viewModel.acceptRide(ride, driver)
                     },
-                    onArrivedAtPickup = { ride ->
-                      viewModel.markArrivedAtPickup(ride)
-                    },
-                    onStartRide = { ride ->
-                      viewModel.startRide(ride)
+                    onStartRideWithOtp = { ride ->
+                      viewModel.startRideWithOtp(ride)
                     },
                     onRejectRide = { ride ->
                       viewModel.rejectRide(ride)
                     },
                     onCompleteRide = { ride ->
                       viewModel.updateRideStatus(ride, "completed")
-                    },
-                    onSendTextMessage = { ride, text ->
-                      viewModel.sendRideTextMessage(ride, driver, text)
                     },
                     onSendVoiceMessage = { ride, voiceBase64, durationSec ->
                       viewModel.sendRideVoiceMessage(ride, driver, voiceBase64, durationSec)

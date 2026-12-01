@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -10,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,22 +25,34 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.ElectricRickshaw
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.LocalTaxi
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.NearMe
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -61,16 +76,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.ai.RideBengaliTranslator
+import com.example.ai.RideTranslationState
 import com.example.localization.AppStrings
 import com.example.model.AppLanguage
+import com.example.model.RideMessage
 import com.example.model.TotoDriver
 import com.example.model.TotoRide
 import com.example.model.UiState
 import com.example.ui.components.DriverAvatar
 import com.example.ui.components.LiveAreaMapCard
-import com.example.ui.components.TotoColorDot
 import com.example.ui.components.VoiceNotePlayerRow
 import com.example.ui.theme.AmberCaptain
 import com.example.ui.theme.OfflineRed
@@ -80,27 +99,14 @@ import com.example.ui.theme.OnlineGreenSurface
 import com.example.util.MediaAndLocationUtils
 import com.example.util.RideRingtonePlayer
 import com.example.util.VoiceNotePlayer
+import com.example.util.VoiceNoteRecorder
 import kotlinx.coroutines.launch
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-import android.widget.Toast
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Navigation
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Sms
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.ui.text.style.TextOverflow
-import com.example.model.RideMessage
-import com.example.util.VoiceNoteRecorder
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeTab(
   driver: TotoDriver,
@@ -110,14 +116,13 @@ fun HomeTab(
   myRidesState: UiState<List<TotoRide>>,
   liveActiveRide: TotoRide?,
   activeRideMessages: List<RideMessage>,
+  rideTranslations: Map<String, RideTranslationState>,
   isBusy: Boolean,
   onToggleOnline: (Boolean, Double, Double) -> Unit,
   onAcceptRide: (TotoRide) -> Unit,
-  onArrivedAtPickup: (TotoRide) -> Unit,
-  onStartRide: (TotoRide) -> Unit,
+  onStartRideWithOtp: (TotoRide) -> Unit,
   onRejectRide: (TotoRide) -> Unit,
   onCompleteRide: (TotoRide) -> Unit,
-  onSendTextMessage: (TotoRide, String) -> Unit,
   onSendVoiceMessage: (TotoRide, String, Int) -> Unit,
 ) {
   val context = LocalContext.current
@@ -201,7 +206,11 @@ fun HomeTab(
       .padding(horizontal = 16.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    // Top Status Header (Driver Photo, Name, Toto Color Badge, Large ONLINE/OFFLINE Toggle)
+    // Top Status Header (Driver Photo, Name + Vehicle Type Badge, Clean ON Duty / OFF Duty Toggle)
+    val rawVehicleType = driver.totoType.ifBlank { driver.vehicleType }.trim().lowercase()
+    val vehicleBadgeLabel = if (rawVehicleType.contains("auto")) "Auto" else "E-Rickshaw"
+    val vehicleBadgeIcon = if (rawVehicleType.contains("auto")) Icons.Filled.LocalTaxi else Icons.Filled.ElectricRickshaw
+
     Surface(
       shape = RoundedCornerShape(22.dp),
       color = MaterialTheme.colorScheme.surface,
@@ -222,27 +231,40 @@ fun HomeTab(
             size = 56.dp,
           )
           Spacer(Modifier.width(12.dp))
-          Column(modifier = Modifier.weight(1f)) {
+          FlowRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
             Text(
               text = driver.fullName,
               style = MaterialTheme.typography.titleLarge,
               fontWeight = FontWeight.Bold,
+              modifier = Modifier.align(Alignment.CenterVertically),
             )
-            Spacer(Modifier.height(4.dp))
             Surface(
               shape = RoundedCornerShape(10.dp),
-              color = MaterialTheme.colorScheme.surfaceVariant,
+              color = MaterialTheme.colorScheme.primaryContainer,
+              modifier = Modifier
+                .align(Alignment.CenterVertically)
+                .testTag("driver_vehicle_type_badge"),
             ) {
               Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
-                TotoColorDot(hex = driver.totoColorHex, size = 14.dp)
-                Spacer(Modifier.width(6.dp))
+                Icon(
+                  imageVector = vehicleBadgeIcon,
+                  contentDescription = vehicleBadgeLabel,
+                  tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(5.dp))
                 Text(
-                  text = strings.localizedColor(driver.totoColor, language),
+                  text = vehicleBadgeLabel,
                   style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.SemiBold,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
               }
             }
@@ -251,7 +273,7 @@ fun HomeTab(
 
         Spacer(Modifier.height(14.dp))
 
-        // Large Rapido/Uber Captain style ONLINE / OFFLINE toggle bar
+        // Clean ON Duty / OFF Duty toggle bar
         Surface(
           shape = RoundedCornerShape(16.dp),
           color = if (driver.online) OnlineGreenSurface else OfflineRedSurface,
@@ -260,22 +282,33 @@ fun HomeTab(
           Row(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(horizontal = 14.dp, vertical = 12.dp),
+              .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = if (driver.online) "🟢 ${strings.onlineTitle}" else "🔴 ${strings.offlineTitle}",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = if (driver.online) Color(0xFF14532D) else Color(0xFF7F1D1D),
-              )
-              Text(
-                text = if (driver.online) strings.onlineSubtitle else strings.offlineSubtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (driver.online) Color(0xFF166534) else Color(0xFF991B1B),
-              )
+            Surface(
+              shape = RoundedCornerShape(999.dp),
+              color = if (driver.online) OnlineGreen else OfflineRed,
+              modifier = Modifier.testTag("duty_status_badge"),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Box(
+                  modifier = Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(Color.White),
+                )
+                Text(
+                  text = if (driver.online) strings.onlineTitle else strings.offlineTitle,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.ExtraBold,
+                  color = Color.White,
+                )
+              }
             }
             Switch(
               checked = driver.online,
@@ -313,42 +346,16 @@ fun HomeTab(
             )
           }
         }
-
-        // Live 3-collection radar indicator when driver is ONLINE
-        AnimatedVisibility(visible = driver.online) {
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = Color(0xFFECFDF5),
-            border = BorderStroke(1.dp, OnlineGreen.copy(alpha = 0.4f)),
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(top = 10.dp)
-              .testTag("radar_active_indicator"),
-          ) {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Box(
-                modifier = Modifier
-                  .size(9.dp)
-                  .clip(CircleShape)
-                  .background(OnlineGreen),
-              )
-              Spacer(Modifier.width(8.dp))
-              Text(
-                text = strings.radarActiveStatus,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF14532D),
-              )
-            }
-          }
-        }
       }
     }
+
+    val focusRide = activeRide ?: nextPendingRide
+    val focusTranslation = if (language == AppLanguage.BN && focusRide != null) {
+      rideTranslations[RideBengaliTranslator.cacheKeyFor(focusRide)]
+    } else {
+      null
+    }
+    val mapPickupDisplay = (focusTranslation as? RideTranslationState.Success)?.fields?.pickupBn
 
     // Live Area Map
     LiveAreaMapCard(
@@ -357,21 +364,22 @@ fun HomeTab(
       isOnline = driver.online,
       lat = driver.lat,
       lng = driver.lng,
-      activeOrPendingRide = activeRide ?: nextPendingRide,
+      activeOrPendingRide = focusRide,
       strings = strings,
+      displayPickupLabel = mapPickupDisplay,
     )
 
-    // Active Ride Screen (Arrived at Pickup -> Direct Start Ride -> Complete Ride)
+    // Active Ride Screen (Original 4-Digit Start PIN / OTP Verification + Complete Ride)
     AnimatedVisibility(visible = activeRide != null) {
       activeRide?.let { ride ->
-        val isArrived = ride.status.equals("arrived", ignoreCase = true)
+        var enteredPin by remember(ride.id, ride.sourceCollection) { mutableStateOf("") }
+        var pinError by remember(ride.id, ride.sourceCollection) { mutableStateOf<String?>(null) }
         val isRideStarted = ride.status.lowercase() in setOf("started", "ongoing", "in_progress")
-        val badgeText = when {
-          isRideStarted -> strings.rideStartedBadge
-          isArrived -> strings.arrivedAtPickupBadge
-          else -> ride.sourceCollection
+        val translationState = if (language == AppLanguage.BN) {
+          rideTranslations[RideBengaliTranslator.cacheKeyFor(ride)]
+        } else {
+          null
         }
-        val highlightBadge = isRideStarted || isArrived
 
         Surface(
           shape = RoundedCornerShape(22.dp),
@@ -398,13 +406,13 @@ fun HomeTab(
               )
               Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = if (highlightBadge) OnlineGreenSurface else MaterialTheme.colorScheme.surface,
+                color = if (isRideStarted) OnlineGreenSurface else MaterialTheme.colorScheme.surface,
               ) {
                 Text(
-                  text = badgeText,
+                  text = if (isRideStarted) strings.pinVerifiedStartedBadge else ride.sourceCollection,
                   style = MaterialTheme.typography.labelSmall,
                   fontWeight = FontWeight.Bold,
-                  color = if (highlightBadge) Color(0xFF14532D) else MaterialTheme.colorScheme.onSurfaceVariant,
+                  color = if (isRideStarted) Color(0xFF14532D) else MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
               }
@@ -414,6 +422,7 @@ fun HomeTab(
               ride = ride,
               strings = strings,
               distanceLabel = formatDistanceText(driver.lat, driver.lng, ride.pickupLat, ride.pickupLng),
+              translationState = translationState,
             )
 
             if (ride.pickupLat != 0.0 || ride.pickupLng != 0.0) {
@@ -479,7 +488,7 @@ fun HomeTab(
               },
             )
 
-            // In-app Voice Note (🎤) & SMS/Call bar connected to ride_bookings/{rideId}/messages
+            // In-app Voice Note (🎤) & Direct Send SMS bar
             RideCommunicationSection(
               ride = ride,
               messages = activeRideMessages,
@@ -488,60 +497,101 @@ fun HomeTab(
               voiceNoteRecorder = voiceNoteRecorder,
               playingId = playingRideId,
               onPlayingChanged = { playingRideId = it },
-              onSendText = { msgText -> onSendTextMessage(ride, msgText) },
               onSendVoice = { b64, sec -> onSendVoiceMessage(ride, b64, sec) },
             )
 
-            if (!isArrived && !isRideStarted) {
-              Button(
-                onClick = { onArrivedAtPickup(ride) },
-                enabled = !isBusy,
-                colors = ButtonDefaults.buttonColors(
-                  containerColor = AmberCaptain,
-                  contentColor = Color(0xFF1E293B),
-                ),
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .height(54.dp)
-                  .testTag("arrived_at_pickup_button"),
-                shape = RoundedCornerShape(14.dp),
+            if (!isRideStarted) {
+              Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
               ) {
-                Icon(Icons.Filled.LocationOn, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                  text = strings.arrivedAtPickupBtn,
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.Bold,
-                )
-              }
-            } else if (!isRideStarted) {
-              Button(
-                onClick = { onStartRide(ride) },
-                enabled = !isBusy,
-                colors = ButtonDefaults.buttonColors(
-                  containerColor = AmberCaptain,
-                  contentColor = Color(0xFF1E293B),
-                ),
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .height(54.dp)
-                  .testTag("start_ride_button"),
-                shape = RoundedCornerShape(14.dp),
-              ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                  text = strings.startRideDirectBtn,
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.Bold,
-                )
+                Column(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                  verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                      imageVector = Icons.Filled.Lock,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                      text = strings.enterStartPinLabel,
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+
+                  OutlinedTextField(
+                    value = enteredPin,
+                    onValueChange = { raw ->
+                      val digits = raw.filter { it.isDigit() }.take(4)
+                      enteredPin = digits
+                      pinError = null
+                    },
+                    placeholder = { Text(strings.startPinHint) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = pinError != null,
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .testTag("start_pin_input"),
+                    shape = RoundedCornerShape(12.dp),
+                  )
+
+                  if (pinError != null) {
+                    Text(
+                      text = pinError!!,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = OfflineRed,
+                      fontWeight = FontWeight.Medium,
+                    )
+                  }
+
+                  Button(
+                    onClick = {
+                      val expectedOtp = ride.rideOtp.trim()
+                      if (expectedOtp.isNotEmpty() && enteredPin.trim() != expectedOtp) {
+                        pinError = strings.pinMismatchError
+                      } else {
+                        pinError = null
+                        onStartRideWithOtp(ride)
+                      }
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                      containerColor = AmberCaptain,
+                      contentColor = Color(0xFF1E293B),
+                    ),
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .height(48.dp)
+                      .testTag("verify_start_pin_button"),
+                    shape = RoundedCornerShape(12.dp),
+                  ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.verifyPinAndStartBtn, fontWeight = FontWeight.Bold)
+                  }
+                }
               }
             }
 
             Button(
               onClick = {
-                voiceNotePlayer.stop()
-                onCompleteRide(ride)
+                val expectedOtp = ride.rideOtp.trim()
+                if (!isRideStarted && expectedOtp.isNotEmpty() && enteredPin.trim() != expectedOtp) {
+                  pinError = strings.pinMismatchError
+                } else {
+                  pinError = null
+                  voiceNotePlayer.stop()
+                  onCompleteRide(ride)
+                }
               },
               enabled = !isBusy,
               colors = ButtonDefaults.buttonColors(
@@ -567,9 +617,14 @@ fun HomeTab(
       }
     }
 
-    // Incoming Pending Ride Request Card (Multi-collection: toto_rides / local_rides / ride_bookings)
+    // Incoming Pending Ride Request Card
     AnimatedVisibility(visible = nextPendingRide != null) {
       nextPendingRide?.let { ride ->
+        val pendingTranslation = if (language == AppLanguage.BN) {
+          rideTranslations[RideBengaliTranslator.cacheKeyFor(ride)]
+        } else {
+          null
+        }
         Surface(
           shape = RoundedCornerShape(22.dp),
           color = MaterialTheme.colorScheme.surface,
@@ -623,6 +678,7 @@ fun HomeTab(
               ride = ride,
               strings = strings,
               distanceLabel = formatDistanceText(driver.lat, driver.lng, ride.pickupLat, ride.pickupLng),
+              translationState = pendingTranslation,
             )
 
             VoiceNotePlayerRow(
@@ -750,8 +806,37 @@ fun RideRouteDetails(
   ride: TotoRide,
   strings: AppStrings,
   distanceLabel: String? = null,
+  translationState: RideTranslationState? = null,
 ) {
+  val translatedFields = (translationState as? RideTranslationState.Success)?.fields
+  val displayPassengerName = translatedFields?.passengerNameBn?.takeIf { it.isNotBlank() }
+    ?: ride.passengerName.ifBlank { "Passenger" }
+  val displayPickup = translatedFields?.pickupBn?.takeIf { it.isNotBlank() }
+    ?: ride.pickupVillage
+  val displayDestination = translatedFields?.destinationBn?.takeIf { it.isNotBlank() }
+    ?: ride.destination
+
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (translationState is RideTranslationState.Loading) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+        Text(
+          text = strings.translatingToBengaliNote,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
+    } else if (translationState is RideTranslationState.Error) {
+      Text(
+        text = "${strings.translationErrorPrefix} ${translationState.message}",
+        style = MaterialTheme.typography.labelSmall,
+        color = OfflineRed,
+      )
+    }
+
     Row(verticalAlignment = Alignment.CenterVertically) {
       Icon(
         imageVector = Icons.Filled.Person,
@@ -767,7 +852,7 @@ fun RideRouteDetails(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-          text = ride.passengerName.ifBlank { "Passenger" },
+          text = displayPassengerName,
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold,
         )
@@ -813,7 +898,7 @@ fun RideRouteDetails(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-          text = ride.pickupVillage,
+          text = displayPickup,
           style = MaterialTheme.typography.bodyLarge,
           fontWeight = FontWeight.SemiBold,
         )
@@ -835,7 +920,7 @@ fun RideRouteDetails(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-          text = ride.destination,
+          text = displayDestination,
           style = MaterialTheme.typography.bodyLarge,
           fontWeight = FontWeight.SemiBold,
         )
@@ -910,12 +995,10 @@ private fun RideCommunicationSection(
   voiceNoteRecorder: VoiceNoteRecorder,
   playingId: String?,
   onPlayingChanged: (String?) -> Unit,
-  onSendText: (String) -> Unit,
   onSendVoice: (String, Int) -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  var messageDraft by remember(ride.id) { mutableStateOf("") }
   var isRecording by remember(ride.id) { mutableStateOf(false) }
 
   fun beginVoiceRecording() {
@@ -950,28 +1033,12 @@ private fun RideCommunicationSection(
         .padding(12.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      // Quick Call & SMS Bar
+      // Direct Send SMS & Voice Note Record Bar (No Call button, no extra inline SMS text box)
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        OutlinedButton(
-          onClick = {
-            if (!MediaAndLocationUtils.launchDialer(context, ride.passengerPhone)) {
-              Toast.makeText(context, strings.phoneUnavailableNote, Toast.LENGTH_SHORT).show()
-            }
-          },
-          modifier = Modifier
-            .weight(1f)
-            .minimumInteractiveComponentSize()
-            .testTag("call_customer_button"),
-          shape = RoundedCornerShape(12.dp),
-        ) {
-          Icon(Icons.Filled.Call, contentDescription = strings.callCustomerBtn, tint = OnlineGreen)
-          Spacer(Modifier.width(6.dp))
-          Text(strings.callCustomerBtn, fontWeight = FontWeight.Bold)
-        }
-
         OutlinedButton(
           onClick = {
             val smsBody = "Hi ${ride.passengerName}, I accepted your ride and am on the way."
@@ -989,88 +1056,29 @@ private fun RideCommunicationSection(
           Spacer(Modifier.width(6.dp))
           Text(strings.smsCustomerBtn, fontWeight = FontWeight.Bold)
         }
-      }
 
-      Text(
-        text = strings.chatAndVoiceTitle,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurface,
-      )
-
-      if (messages.isNotEmpty()) {
-        Column(
-          modifier = Modifier.fillMaxWidth(),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          messages.takeLast(6).forEach { msg ->
-            val isDriverMsg = msg.senderRole.equals("driver", ignoreCase = true)
-            val hasVoice = msg.type == "voice" || msg.voiceBase64.isNotBlank() || msg.voiceUrl.isNotBlank()
-            val msgPlayKey = "msg_${msg.id}"
-            val isThisPlaying = playingId == msgPlayKey
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = if (isDriverMsg) Arrangement.End else Arrangement.Start,
-            ) {
-              Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (isDriverMsg) OnlineGreenSurface else MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.widthIn(max = 260.dp),
-              ) {
-                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-                  Text(
-                    text = if (isDriverMsg) strings.youLabel else (msg.senderName.ifBlank { ride.passengerName }),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isDriverMsg) Color(0xFF14532D) else MaterialTheme.colorScheme.primary,
-                  )
-                  if (hasVoice) {
-                    Row(
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                      FilledIconButton(
-                        onClick = {
-                          voiceNotePlayer.togglePlay(
-                            url = msg.voiceUrl,
-                            base64Audio = msg.voiceBase64,
-                            context = context,
-                            key = msgPlayKey,
-                            onStateChanged = { active ->
-                              onPlayingChanged(if (active) msgPlayKey else null)
-                            },
-                          )
-                        },
-                        modifier = Modifier.size(36.dp),
-                      ) {
-                        Icon(
-                          imageVector = if (isThisPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                          contentDescription = strings.playVoiceNote,
-                          modifier = Modifier.size(18.dp),
-                        )
-                      }
-                      Icon(
-                        imageVector = Icons.Filled.GraphicEq,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                      )
-                      Text(
-                        text = msg.text.ifBlank { "🎤 Voice (${msg.durationSec.coerceAtLeast(1)}s)" },
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
-                    }
-                  } else {
-                    Text(
-                      text = msg.text,
-                      style = MaterialTheme.typography.bodyMedium,
-                    )
-                  }
-                }
+        if (!isRecording) {
+          FilledIconButton(
+            onClick = {
+              val hasMic = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO,
+              ) == PackageManager.PERMISSION_GRANTED
+              if (hasMic) {
+                beginVoiceRecording()
+              } else {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
               }
-            }
+            },
+            colors = IconButtonDefaults.filledIconButtonColors(
+              containerColor = AmberCaptain,
+              contentColor = Color(0xFF1E293B),
+            ),
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("record_voice_note_button"),
+          ) {
+            Icon(Icons.Filled.Mic, contentDescription = strings.recordVoiceNoteBtn)
           }
         }
       }
@@ -1121,62 +1129,76 @@ private fun RideCommunicationSection(
             }
           }
         }
-      } else {
-        Row(
+      }
+
+      val voiceMessages = messages.filter {
+        it.type == "voice" || it.voiceBase64.isNotBlank() || it.voiceUrl.isNotBlank()
+      }
+      if (voiceMessages.isNotEmpty()) {
+        Column(
           modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          OutlinedTextField(
-            value = messageDraft,
-            onValueChange = { messageDraft = it },
-            placeholder = { Text(strings.messageInputHint) },
-            singleLine = true,
-            modifier = Modifier
-              .weight(1f)
-              .testTag("ride_message_input"),
-            shape = RoundedCornerShape(12.dp),
-          )
-          FilledIconButton(
-            onClick = {
-              val hasMic = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO,
-              ) == PackageManager.PERMISSION_GRANTED
-              if (hasMic) {
-                beginVoiceRecording()
-              } else {
-                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+          voiceMessages.takeLast(4).forEach { msg ->
+            val isDriverMsg = msg.senderRole.equals("driver", ignoreCase = true)
+            val msgPlayKey = "msg_${msg.id}"
+            val isThisPlaying = playingId == msgPlayKey
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = if (isDriverMsg) Arrangement.End else Arrangement.Start,
+            ) {
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (isDriverMsg) OnlineGreenSurface else MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.widthIn(max = 260.dp),
+              ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                  Text(
+                    text = if (isDriverMsg) strings.youLabel else (msg.senderName.ifBlank { ride.passengerName }),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isDriverMsg) Color(0xFF14532D) else MaterialTheme.colorScheme.primary,
+                  )
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    FilledIconButton(
+                      onClick = {
+                        voiceNotePlayer.togglePlay(
+                          url = msg.voiceUrl,
+                          base64Audio = msg.voiceBase64,
+                          context = context,
+                          key = msgPlayKey,
+                          onStateChanged = { active ->
+                            onPlayingChanged(if (active) msgPlayKey else null)
+                          },
+                        )
+                      },
+                      modifier = Modifier.size(36.dp),
+                    ) {
+                      Icon(
+                        imageVector = if (isThisPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = strings.playVoiceNote,
+                        modifier = Modifier.size(18.dp),
+                      )
+                    }
+                    Icon(
+                      imageVector = Icons.Filled.GraphicEq,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                      text = msg.text.ifBlank { "🎤 Voice (${msg.durationSec.coerceAtLeast(1)}s)" },
+                      style = MaterialTheme.typography.bodySmall,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
               }
-            },
-            colors = IconButtonDefaults.filledIconButtonColors(
-              containerColor = AmberCaptain,
-              contentColor = Color(0xFF1E293B),
-            ),
-            modifier = Modifier
-              .size(48.dp)
-              .testTag("record_voice_note_button"),
-          ) {
-            Icon(Icons.Filled.Mic, contentDescription = strings.chatAndVoiceTitle)
-          }
-          FilledIconButton(
-            onClick = {
-              val text = messageDraft.trim()
-              if (text.isNotEmpty()) {
-                onSendText(text)
-                messageDraft = ""
-              }
-            },
-            enabled = messageDraft.isNotBlank(),
-            colors = IconButtonDefaults.filledIconButtonColors(
-              containerColor = OnlineGreen,
-              contentColor = Color.White,
-            ),
-            modifier = Modifier
-              .size(48.dp)
-              .testTag("send_ride_message_button"),
-          ) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = strings.messageInputHint)
+            }
           }
         }
       }

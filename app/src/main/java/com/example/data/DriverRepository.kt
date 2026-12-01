@@ -357,6 +357,7 @@ class DriverRepository(
       firestore.collection(collection).document(ride.id).update(
         mapOf(
           "status" to "started",
+          "otpVerified" to true,
           "driverStatusMessage" to "Trip started",
           "startedAt" to FieldValue.serverTimestamp(),
           "driverUpdatedAt" to FieldValue.serverTimestamp(),

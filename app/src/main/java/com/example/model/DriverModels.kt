@@ -99,6 +99,7 @@ data class TotoDriver(
   val email: String = "",
   val language: String = "bn",
   val vehicleType: String = "toto",
+  val totoType: String = "",
   val district: String = "Paschim Medinipur",
   val village: String = "",
   val fullName: String = "",

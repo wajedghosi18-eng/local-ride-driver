@@ -218,6 +218,7 @@ fun LiveAreaMapCard(
   lng: Double,
   activeOrPendingRide: TotoRide?,
   strings: AppStrings,
+  displayPickupLabel: String? = null,
   modifier: Modifier = Modifier,
 ) {
   val infiniteTransition = rememberInfiniteTransition(label = "radarPulse")
@@ -356,7 +357,7 @@ fun LiveAreaMapCard(
             color = AmberCaptain.copy(alpha = 0.18f),
           ) {
             Text(
-              text = activeOrPendingRide.pickupVillage,
+              text = displayPickupLabel?.takeIf { it.isNotBlank() } ?: activeOrPendingRide.pickupVillage,
               style = MaterialTheme.typography.labelMedium,
               fontWeight = FontWeight.Bold,
               color = Color(0xFF92400E),

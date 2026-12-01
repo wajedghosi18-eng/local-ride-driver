@@ -4,6 +4,8 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.ai.RideBengaliTranslator
+import com.example.ai.RideTranslationState
 import com.example.data.DriverPrefs
 import com.example.data.DriverRepository
 import com.example.model.AppLanguage
@@ -163,6 +165,9 @@ class DriverMainViewModel(
   private val _updateVersionToShow = MutableStateFlow<DriverAppVersion?>(null)
   val updateVersionToShow: StateFlow<DriverAppVersion?> = _updateVersionToShow.asStateFlow()
 
+  private val _rideTranslations = MutableStateFlow<Map<String, RideTranslationState>>(emptyMap())
+  val rideTranslations: StateFlow<Map<String, RideTranslationState>> = _rideTranslations.asStateFlow()
+
   private val _isBusy = MutableStateFlow(false)
   val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
@@ -171,6 +176,52 @@ class DriverMainViewModel(
 
   init {
     checkAppUpdate()
+    observeBengaliTranslations()
+  }
+
+  private fun observeBengaliTranslations() {
+    viewModelScope.launch {
+      combine(
+        _language,
+        activeRideState,
+        pendingRidesState,
+      ) { lang, activeRide, pendingState ->
+        if (lang != AppLanguage.BN) {
+          emptyList()
+        } else {
+          val nextPending = (pendingState as? UiState.Success)?.data?.firstOrNull()
+          listOfNotNull(activeRide, nextPending).distinctBy { RideBengaliTranslator.cacheKeyFor(it) }
+        }
+      }.collect { ridesToTranslate ->
+        ridesToTranslate.forEach { ride ->
+          ensureBengaliTranslation(ride)
+        }
+      }
+    }
+  }
+
+  private fun ensureBengaliTranslation(ride: TotoRide) {
+    val key = RideBengaliTranslator.cacheKeyFor(ride)
+    val cached = RideBengaliTranslator.getCached(ride)
+    if (cached != null) {
+      _rideTranslations.update { it + (key to RideTranslationState.Success(cached)) }
+      return
+    }
+    val existing = _rideTranslations.value[key]
+    if (existing is RideTranslationState.Loading || existing is RideTranslationState.Success) {
+      return
+    }
+    viewModelScope.launch {
+      _rideTranslations.update { it + (key to RideTranslationState.Loading) }
+      val result = RideBengaliTranslator.translateRideToBengali(ride)
+      result.onSuccess { translated ->
+        _rideTranslations.update { it + (key to RideTranslationState.Success(translated)) }
+      }.onFailure { err ->
+        _rideTranslations.update {
+          it + (key to RideTranslationState.Error(err.localizedMessage ?: "Translation failed"))
+        }
+      }
+    }
   }
 
   private fun checkAppUpdate() {
@@ -221,18 +272,7 @@ class DriverMainViewModel(
     }
   }
 
-  fun markArrivedAtPickup(ride: TotoRide) {
-    viewModelScope.launch {
-      _isBusy.value = true
-      val res = repository.updateRideStatus(ride, "arrived")
-      _isBusy.value = false
-      res.onFailure { err ->
-        _feedback.emit(err.localizedMessage ?: "Failed to update arrival status")
-      }
-    }
-  }
-
-  fun startRide(ride: TotoRide) {
+  fun startRideWithOtp(ride: TotoRide) {
     viewModelScope.launch {
       _isBusy.value = true
       val res = repository.startRide(ride)
