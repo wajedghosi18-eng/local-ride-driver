@@ -20,6 +20,7 @@ val OfflineRedSurface = Color(0xFFFEE2E2)
 val RapidoYellow = Color(0xFFFFD600)
 val RapidoJetBlack = Color(0xFF111827)
 val RapidoEmerald = Color(0xFF10B981)
+val CoralRed = Color(0xFFEF4444)
 
 val LightBackground = Color(0xFFF5F8F6)
 val LightSurface = Color(0xFFFFFFFF)

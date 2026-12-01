@@ -2,10 +2,24 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +33,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,23 +42,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ElectricRickshaw
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LocalTaxi
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Stop
@@ -53,11 +64,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -76,12 +85,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -97,6 +106,7 @@ import com.example.ui.components.DriverAvatar
 import com.example.ui.components.LiveAreaMapCard
 import com.example.ui.components.VoiceNotePlayerRow
 import com.example.ui.theme.AmberCaptain
+import com.example.ui.theme.CoralRed
 import com.example.ui.theme.OfflineRed
 import com.example.ui.theme.OfflineRedSurface
 import com.example.ui.theme.OnlineGreen
@@ -438,13 +448,10 @@ fun HomeTab(
       )
     }
 
-    // Active Ride Screen (Original 4-Digit Start PIN / OTP Verification + Complete Ride)
+    // Active Ride Screen (Clean Passenger & Route Info + Navigation + Voice/SMS + Direct Complete Ride)
     if (activeRide != null) {
       item(key = "active_ride_card") {
         val ride = activeRide
-        var enteredPin by remember(ride.id, ride.sourceCollection) { mutableStateOf("") }
-        var pinError by remember(ride.id, ride.sourceCollection) { mutableStateOf<String?>(null) }
-        val isRideStarted = ride.status.lowercase() in setOf("started", "ongoing", "in_progress")
         val translationState = if (language == AppLanguage.BN) {
           rideTranslations[RideBengaliTranslator.cacheKeyFor(ride)]
         } else {
@@ -463,30 +470,12 @@ fun HomeTab(
               .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                text = strings.activeRideBanner,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-              )
-              Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = if (isRideStarted) OnlineGreenSurface else MaterialTheme.colorScheme.surface,
-              ) {
-                Text(
-                  text = if (isRideStarted) strings.pinVerifiedStartedBadge else ride.sourceCollection,
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.Bold,
-                  color = if (isRideStarted) Color(0xFF14532D) else MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-              }
-            }
+            Text(
+              text = strings.activeRideBanner,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+            )
 
             RideRouteDetails(
               ride = ride,
@@ -494,22 +483,6 @@ fun HomeTab(
               distanceLabel = formatDistanceText(driver.lat, driver.lng, ride.pickupLat, ride.pickupLng),
               translationState = translationState,
             )
-
-            if (ride.pickupLat != 0.0 || ride.pickupLng != 0.0) {
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = OnlineGreenSurface,
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Text(
-                  text = "${strings.livePassengerGpsPrefix} ${"%.5f".format(ride.pickupLat)}, ${"%.5f".format(ride.pickupLng)}",
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.SemiBold,
-                  color = Color(0xFF14532D),
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                )
-              }
-            }
 
             // 1-Tap Google Maps Turn-by-Turn Navigation Button
             Button(
@@ -558,7 +531,7 @@ fun HomeTab(
               },
             )
 
-            // In-app Voice Note (🎤) & Direct Send SMS bar
+            // Separate Send SMS & Dedicated Animated Voice Message Mic
             RideCommunicationSection(
               ride = ride,
               messages = activeRideMessages,
@@ -570,98 +543,10 @@ fun HomeTab(
               onSendVoice = { b64, sec -> onSendVoiceMessage(ride, b64, sec) },
             )
 
-            if (!isRideStarted) {
-              Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-              ) {
-                Column(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                  verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                      imageVector = Icons.Filled.Lock,
-                      contentDescription = null,
-                      tint = MaterialTheme.colorScheme.primary,
-                      modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                      text = strings.enterStartPinLabel,
-                      style = MaterialTheme.typography.titleSmall,
-                      fontWeight = FontWeight.Bold,
-                    )
-                  }
-
-                  OutlinedTextField(
-                    value = enteredPin,
-                    onValueChange = { raw ->
-                      val digits = raw.filter { it.isDigit() }.take(4)
-                      enteredPin = digits
-                      pinError = null
-                    },
-                    placeholder = { Text(strings.startPinHint) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = pinError != null,
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .testTag("start_pin_input"),
-                    shape = RoundedCornerShape(12.dp),
-                  )
-
-                  if (pinError != null) {
-                    Text(
-                      text = pinError!!,
-                      style = MaterialTheme.typography.bodySmall,
-                      color = OfflineRed,
-                      fontWeight = FontWeight.Medium,
-                    )
-                  }
-
-                  Button(
-                    onClick = {
-                      val expectedOtp = ride.rideOtp.trim()
-                      if (expectedOtp.isNotEmpty() && enteredPin.trim() != expectedOtp) {
-                        pinError = strings.pinMismatchError
-                      } else {
-                        pinError = null
-                        onStartRideWithOtp(ride)
-                      }
-                    },
-                    enabled = !isBusy,
-                    colors = ButtonDefaults.buttonColors(
-                      containerColor = AmberCaptain,
-                      contentColor = Color(0xFF1E293B),
-                    ),
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .height(48.dp)
-                      .testTag("verify_start_pin_button"),
-                    shape = RoundedCornerShape(12.dp),
-                  ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(strings.verifyPinAndStartBtn, fontWeight = FontWeight.Bold)
-                  }
-                }
-              }
-            }
-
             Button(
               onClick = {
-                val expectedOtp = ride.rideOtp.trim()
-                if (!isRideStarted && expectedOtp.isNotEmpty() && enteredPin.trim() != expectedOtp) {
-                  pinError = strings.pinMismatchError
-                } else {
-                  pinError = null
-                  voiceNotePlayer.stop()
-                  onCompleteRide(ride)
-                }
+                voiceNotePlayer.stop()
+                onCompleteRide(ride)
               },
               enabled = !isBusy,
               colors = ButtonDefaults.buttonColors(
@@ -1208,30 +1093,6 @@ fun RideRouteDetails(
       }
     }
 
-    if (ride.passengerPhone.isNotBlank()) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-          imageVector = Icons.Filled.Phone,
-          contentDescription = strings.mobileLabel,
-          tint = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        Column {
-          Text(
-            text = strings.mobileLabel,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Text(
-            text = ride.passengerPhone,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Medium,
-          )
-        }
-      }
-    }
-
     Row(verticalAlignment = Alignment.CenterVertically) {
       Icon(
         imageVector = Icons.Filled.LocationOn,
@@ -1276,59 +1137,26 @@ fun RideRouteDetails(
       }
     }
 
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.weight(1f),
-      ) {
+    if (!distanceLabel.isNullOrBlank()) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
-          imageVector = Icons.Filled.DirectionsCar,
-          contentDescription = strings.vehicleTypeLabel,
-          tint = AmberCaptain,
+          imageVector = Icons.Filled.NearMe,
+          contentDescription = strings.distanceLabel,
+          tint = OnlineGreen,
           modifier = Modifier.size(20.dp),
         )
         Spacer(Modifier.width(8.dp))
         Column {
           Text(
-            text = strings.vehicleTypeLabel,
+            text = strings.distanceLabel,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           Text(
-            text = ride.vehicleType.ifBlank { "Toto" }.replaceFirstChar { it.uppercase() },
+            text = distanceLabel,
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.SemiBold,
           )
-        }
-      }
-
-      if (!distanceLabel.isNullOrBlank()) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          modifier = Modifier.weight(1f),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.NearMe,
-            contentDescription = strings.distanceLabel,
-            tint = OnlineGreen,
-            modifier = Modifier.size(20.dp),
-          )
-          Spacer(Modifier.width(8.dp))
-          Column {
-            Text(
-              text = strings.distanceLabel,
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-              text = distanceLabel,
-              style = MaterialTheme.typography.bodyLarge,
-              fontWeight = FontWeight.SemiBold,
-            )
-          }
         }
       }
     }
@@ -1350,6 +1178,21 @@ private fun RideCommunicationSection(
   val scope = rememberCoroutineScope()
   var isRecording by remember(ride.id) { mutableStateOf(false) }
 
+  val toneGenerator = remember {
+    runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 85) }.getOrNull()
+  }
+  DisposableEffect(toneGenerator) {
+    onDispose {
+      runCatching { toneGenerator?.release() }
+    }
+  }
+
+  fun playMicClickBeep() {
+    runCatching {
+      toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+    }
+  }
+
   fun beginVoiceRecording() {
     voiceNotePlayer.stop()
     onPlayingChanged(null)
@@ -1357,6 +1200,16 @@ private fun RideCommunicationSection(
       isRecording = true
     } else {
       Toast.makeText(context, strings.voiceNoteMicPermissionDenied, Toast.LENGTH_SHORT).show()
+    }
+  }
+
+  fun stopAndSendRecording() {
+    isRecording = false
+    scope.launch {
+      val recorded = voiceNoteRecorder.stopAndEncodeBase64()
+      if (recorded != null) {
+        onSendVoice(recorded.first, recorded.second)
+      }
     }
   }
 
@@ -1370,115 +1223,185 @@ private fun RideCommunicationSection(
     }
   }
 
-  Surface(
-    shape = RoundedCornerShape(16.dp),
-    color = MaterialTheme.colorScheme.surface,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+  val micScale by animateFloatAsState(
+    targetValue = if (isRecording) 1.12f else 1.0f,
+    animationSpec = spring(
+      dampingRatio = Spring.DampingRatioMediumBouncy,
+      stiffness = Spring.StiffnessMedium,
+    ),
+    label = "voice_mic_scale",
+  )
+  val micLiftOffset by animateDpAsState(
+    targetValue = if (isRecording) (-6).dp else 0.dp,
+    animationSpec = spring(
+      dampingRatio = Spring.DampingRatioMediumBouncy,
+      stiffness = Spring.StiffnessMedium,
+    ),
+    label = "voice_mic_lift",
+  )
+  val micElevation by animateDpAsState(
+    targetValue = if (isRecording) 12.dp else 4.dp,
+    label = "voice_mic_elevation",
+  )
+  val micBgColor by animateColorAsState(
+    targetValue = if (isRecording) CoralRed else RapidoYellow,
+    animationSpec = tween(durationMillis = 200),
+    label = "voice_mic_bg_color",
+  )
+  val micIconTint by animateColorAsState(
+    targetValue = if (isRecording) Color.White else RapidoJetBlack,
+    animationSpec = tween(durationMillis = 200),
+    label = "voice_mic_icon_tint",
+  )
+
+  val infiniteTransition = rememberInfiniteTransition(label = "voice_recording_pulse")
+  val pulseScale by infiniteTransition.animateFloat(
+    initialValue = 1.0f,
+    targetValue = 1.38f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+      repeatMode = RepeatMode.Restart,
+    ),
+    label = "pulse_ring_scale",
+  )
+  val pulseAlpha by infiniteTransition.animateFloat(
+    initialValue = 0.45f,
+    targetValue = 0.0f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 900, easing = LinearEasing),
+      repeatMode = RepeatMode.Restart,
+    ),
+    label = "pulse_ring_alpha",
+  )
+
+  Column(
     modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Column(
+    // 1. Separate Send SMS Button (opens phone SMS app without displaying phone number)
+    OutlinedButton(
+      onClick = {
+        val smsBody = "Hi ${ride.passengerName}, I accepted your ride and am on the way."
+        if (!MediaAndLocationUtils.launchSms(context, ride.passengerPhone, smsBody)) {
+          Toast.makeText(context, strings.phoneUnavailableNote, Toast.LENGTH_SHORT).show()
+        }
+      },
+      colors = ButtonDefaults.outlinedButtonColors(
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.primary,
+      ),
+      border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
       modifier = Modifier
         .fillMaxWidth()
-        .padding(12.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+        .height(48.dp)
+        .testTag("sms_customer_button"),
+      shape = RoundedCornerShape(14.dp),
     ) {
-      // Direct Send SMS & Voice Note Record Bar (No Call button, no extra inline SMS text box)
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        OutlinedButton(
-          onClick = {
-            val smsBody = "Hi ${ride.passengerName}, I accepted your ride and am on the way."
-            if (!MediaAndLocationUtils.launchSms(context, ride.passengerPhone, smsBody)) {
-              Toast.makeText(context, strings.phoneUnavailableNote, Toast.LENGTH_SHORT).show()
-            }
-          },
-          modifier = Modifier
-            .weight(1f)
-            .minimumInteractiveComponentSize()
-            .testTag("sms_customer_button"),
-          shape = RoundedCornerShape(12.dp),
-        ) {
-          Icon(Icons.Filled.Sms, contentDescription = strings.smsCustomerBtn, tint = MaterialTheme.colorScheme.primary)
-          Spacer(Modifier.width(6.dp))
-          Text(strings.smsCustomerBtn, fontWeight = FontWeight.Bold)
-        }
+      Icon(Icons.Filled.Sms, contentDescription = strings.smsCustomerBtn, tint = MaterialTheme.colorScheme.primary)
+      Spacer(Modifier.width(8.dp))
+      Text(strings.smsCustomerBtn, fontWeight = FontWeight.Bold)
+    }
 
-        if (!isRecording) {
-          FilledIconButton(
+    // 2. Separate Dedicated Large Animated Voice Message Mic Control
+    Surface(
+      shape = RoundedCornerShape(18.dp),
+      color = MaterialTheme.colorScheme.surface,
+      border = BorderStroke(
+        width = if (isRecording) 1.5.dp else 1.dp,
+        color = if (isRecording) CoralRed.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+      ),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier.size(92.dp),
+        ) {
+          if (isRecording) {
+            Box(
+              modifier = Modifier
+                .size(68.dp)
+                .offset(y = micLiftOffset)
+                .scale(pulseScale)
+                .clip(CircleShape)
+                .background(CoralRed.copy(alpha = pulseAlpha)),
+            )
+          }
+
+          Surface(
             onClick = {
-              val hasMic = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO,
-              ) == PackageManager.PERMISSION_GRANTED
-              if (hasMic) {
-                beginVoiceRecording()
+              playMicClickBeep()
+              if (isRecording) {
+                stopAndSendRecording()
               } else {
-                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                val hasMic = ContextCompat.checkSelfPermission(
+                  context,
+                  Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasMic) {
+                  beginVoiceRecording()
+                } else {
+                  micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
               }
             },
-            colors = IconButtonDefaults.filledIconButtonColors(
-              containerColor = AmberCaptain,
-              contentColor = Color(0xFF1E293B),
-            ),
+            shape = CircleShape,
+            color = micBgColor,
+            shadowElevation = micElevation,
             modifier = Modifier
-              .size(48.dp)
-              .testTag("record_voice_note_button"),
+              .size(68.dp)
+              .offset(y = micLiftOffset)
+              .scale(micScale)
+              .testTag(if (isRecording) "stop_send_voice_button" else "record_voice_note_button"),
           ) {
-            Icon(Icons.Filled.Mic, contentDescription = strings.recordVoiceNoteBtn)
-          }
-        }
-      }
-
-      if (isRecording) {
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = OfflineRedSurface,
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = strings.recordingVoiceLabel,
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.SemiBold,
-              color = OfflineRed,
-              modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Button(
-              onClick = {
-                isRecording = false
-                scope.launch {
-                  val recorded = voiceNoteRecorder.stopAndEncodeBase64()
-                  if (recorded != null) {
-                    onSendVoice(recorded.first, recorded.second)
-                  }
-                }
-              },
-              colors = ButtonDefaults.buttonColors(
-                containerColor = OfflineRed,
-                contentColor = Color.White,
-              ),
-              modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .testTag("stop_send_voice_button"),
-              shape = RoundedCornerShape(10.dp),
-            ) {
-              Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(4.dp))
-              Text(strings.stopAndSendVoiceBtn, style = MaterialTheme.typography.labelMedium)
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = if (isRecording) Icons.Filled.Stop else Icons.Filled.Mic,
+                contentDescription = if (isRecording) strings.stopAndSendVoiceBtn else strings.voiceMessageLabel,
+                tint = micIconTint,
+                modifier = Modifier.size(30.dp),
+              )
             }
           }
         }
-      }
+
+        Text(
+          text = strings.voiceMessageLabel,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          color = if (isRecording) CoralRed else MaterialTheme.colorScheme.onSurface,
+        )
+
+        AnimatedVisibility(visible = isRecording) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = OfflineRedSurface,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.Center,
+            ) {
+              LiveSoundWaveBars(color = CoralRed)
+              Spacer(Modifier.width(10.dp))
+              Text(
+                text = strings.recordingShortLabel,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = CoralRed,
+              )
+            }
+          }
+        }
 
       val voiceMessages = messages.filter {
         it.type == "voice" || it.voiceBase64.isNotBlank() || it.voiceUrl.isNotBlank()
@@ -1551,6 +1474,49 @@ private fun RideCommunicationSection(
           }
         }
       }
+      }
+    }
+  }
+}
+
+@Composable
+private fun LiveSoundWaveBars(color: Color) {
+  val infiniteTransition = rememberInfiniteTransition(label = "sound_wave_bars")
+  val barSpecs = remember {
+    listOf(
+      Pair(280, 0),
+      Pair(360, 80),
+      Pair(240, 140),
+      Pair(340, 40),
+      Pair(300, 180),
+    )
+  }
+  Row(
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    modifier = Modifier.height(24.dp),
+  ) {
+    barSpecs.forEachIndexed { index, (duration, delayMs) ->
+      val barHeightFraction by infiniteTransition.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+          animation = tween(
+            durationMillis = duration,
+            delayMillis = delayMs,
+            easing = FastOutSlowInEasing,
+          ),
+          repeatMode = RepeatMode.Reverse,
+        ),
+        label = "wave_bar_$index",
+      )
+      Box(
+        modifier = Modifier
+          .width(4.dp)
+          .height((22f * barHeightFraction).dp)
+          .clip(RoundedCornerShape(999.dp))
+          .background(color),
+      )
     }
   }
 }
