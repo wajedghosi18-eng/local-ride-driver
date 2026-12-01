@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,11 +23,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -40,19 +41,20 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.NearMe
-import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -65,6 +67,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -96,15 +101,23 @@ import com.example.ui.theme.OfflineRed
 import com.example.ui.theme.OfflineRedSurface
 import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.OnlineGreenSurface
+import com.example.ui.theme.RapidoEmerald
+import com.example.ui.theme.RapidoJetBlack
+import com.example.ui.theme.RapidoYellow
 import com.example.util.MediaAndLocationUtils
 import com.example.util.RideRingtonePlayer
 import com.example.util.VoiceNotePlayer
 import com.example.util.VoiceNoteRecorder
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+private const val RIDE_REQUEST_TIMEOUT_MS = 30_000L
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -131,7 +144,10 @@ fun HomeTab(
   val voiceNotePlayer = remember { VoiceNotePlayer() }
   val voiceNoteRecorder = remember(context) { VoiceNoteRecorder(context) }
   var playingRideId by remember { mutableStateOf<String?>(null) }
-  var lastAlertedRideKey by remember { mutableStateOf<String?>(null) }
+  var alertedRideKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+  val firstSeenAtMillis = remember { mutableStateMapOf<String, Long>() }
+  var expiredRideKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+  var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
   DisposableEffect(Unit) {
     onDispose {
@@ -152,22 +168,72 @@ fun HomeTab(
     fallbackActiveRide
   }
 
-  val nextPendingRide = if (driver.online && activeRide == null) {
-    (pendingRidesState as? UiState.Success)?.data?.firstOrNull()
+  val allPendingRides = if (driver.online && activeRide == null) {
+    (pendingRidesState as? UiState.Success)?.data.orEmpty()
   } else {
-    null
+    emptyList()
   }
 
-  val pendingRideKey = nextPendingRide?.let { "${it.sourceCollection}/${it.id}" }
+  // Register firstSeenAtMillis for each ride request and prune rides removed from Firestore
+  LaunchedEffect(allPendingRides, driver.online, activeRide == null) {
+    if (!driver.online || activeRide != null) {
+      firstSeenAtMillis.clear()
+      expiredRideKeys = emptySet()
+    } else {
+      val currentKeys = allPendingRides.map { "${it.sourceCollection}/${it.id}" }.toSet()
+      val seenTime = System.currentTimeMillis()
+      currentKeys.forEach { key ->
+        if (!firstSeenAtMillis.containsKey(key)) {
+          firstSeenAtMillis[key] = seenTime
+        }
+      }
+      val staleKeys = firstSeenAtMillis.keys.filter { it !in currentKeys }
+      staleKeys.forEach { firstSeenAtMillis.remove(it) }
+      if (expiredRideKeys.any { it !in currentKeys }) {
+        expiredRideKeys = expiredRideKeys.intersect(currentKeys)
+      }
+    }
+  }
 
-  LaunchedEffect(pendingRideKey, driver.online) {
-    if (driver.online && pendingRideKey != null) {
-      if (pendingRideKey != lastAlertedRideKey) {
-        lastAlertedRideKey = pendingRideKey
+  // Smooth 100ms ticker for 30s countdown bars
+  LaunchedEffect(driver.online, activeRide == null, allPendingRides.isNotEmpty()) {
+    if (driver.online && activeRide == null && allPendingRides.isNotEmpty()) {
+      nowMillis = System.currentTimeMillis()
+      while (isActive) {
+        delay(100L)
+        nowMillis = System.currentTimeMillis()
+      }
+    }
+  }
+
+  // Auto-dismiss requests whose 30s timer reached 0s
+  LaunchedEffect(nowMillis, allPendingRides, driver.online, activeRide == null) {
+    if (driver.online && activeRide == null && allPendingRides.isNotEmpty()) {
+      val newlyExpired = allPendingRides.mapNotNull { ride ->
+        val key = "${ride.sourceCollection}/${ride.id}"
+        val seenAt = firstSeenAtMillis[key] ?: return@mapNotNull null
+        if (nowMillis - seenAt >= RIDE_REQUEST_TIMEOUT_MS && key !in expiredRideKeys) key else null
+      }
+      if (newlyExpired.isNotEmpty()) {
+        expiredRideKeys = expiredRideKeys + newlyExpired
+      }
+    }
+  }
+
+  val visiblePendingRides = allPendingRides.filter { ride ->
+    "${ride.sourceCollection}/${ride.id}" !in expiredRideKeys
+  }
+
+  val visibleRideKeySnapshot = visiblePendingRides.map { "${it.sourceCollection}/${it.id}" }
+  LaunchedEffect(visibleRideKeySnapshot, driver.online, activeRide == null) {
+    if (driver.online && activeRide == null && visiblePendingRides.isNotEmpty()) {
+      val visibleKeys = visibleRideKeySnapshot.toSet()
+      if (visibleKeys.any { it !in alertedRideKeys }) {
         ringtonePlayer.playAlert()
       }
+      alertedRideKeys = visibleKeys
     } else {
-      lastAlertedRideKey = null
+      alertedRideKeys = emptySet()
       ringtonePlayer.stop()
     }
   }
@@ -198,18 +264,26 @@ fun HomeTab(
     performOnlineToggle(true)
   }
 
-  Column(
+  val rawVehicleType = driver.totoType.ifBlank { driver.vehicleType }.trim().lowercase()
+  val vehicleBadgeLabel = if (rawVehicleType.contains("auto")) "Auto" else "E-Rickshaw"
+  val vehicleBadgeIcon = if (rawVehicleType.contains("auto")) Icons.Filled.LocalTaxi else Icons.Filled.ElectricRickshaw
+  val focusRide = activeRide ?: visiblePendingRides.firstOrNull()
+  val focusTranslation = if (language == AppLanguage.BN && focusRide != null) {
+    rideTranslations[RideBengaliTranslator.cacheKeyFor(focusRide)]
+  } else {
+    null
+  }
+  val mapPickupDisplay = (focusTranslation as? RideTranslationState.Success)?.fields?.pickupBn
+
+  LazyColumn(
     modifier = Modifier
       .widthIn(max = 600.dp)
-      .fillMaxSize()
-      .verticalScroll(rememberScrollState())
-      .padding(horizontal = 16.dp, vertical = 12.dp),
+      .fillMaxSize(),
+    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
     // Top Status Header (Driver Photo, Name + Vehicle Type Badge, Clean ON Duty / OFF Duty Toggle)
-    val rawVehicleType = driver.totoType.ifBlank { driver.vehicleType }.trim().lowercase()
-    val vehicleBadgeLabel = if (rawVehicleType.contains("auto")) "Auto" else "E-Rickshaw"
-    val vehicleBadgeIcon = if (rawVehicleType.contains("auto")) Icons.Filled.LocalTaxi else Icons.Filled.ElectricRickshaw
+    item(key = "top_status_header") {
 
     Surface(
       shape = RoundedCornerShape(22.dp),
@@ -348,30 +422,26 @@ fun HomeTab(
         }
       }
     }
-
-    val focusRide = activeRide ?: nextPendingRide
-    val focusTranslation = if (language == AppLanguage.BN && focusRide != null) {
-      rideTranslations[RideBengaliTranslator.cacheKeyFor(focusRide)]
-    } else {
-      null
     }
-    val mapPickupDisplay = (focusTranslation as? RideTranslationState.Success)?.fields?.pickupBn
 
     // Live Area Map
-    LiveAreaMapCard(
-      village = driver.village,
-      district = driver.district,
-      isOnline = driver.online,
-      lat = driver.lat,
-      lng = driver.lng,
-      activeOrPendingRide = focusRide,
-      strings = strings,
-      displayPickupLabel = mapPickupDisplay,
-    )
+    item(key = "live_area_map") {
+      LiveAreaMapCard(
+        village = driver.village,
+        district = driver.district,
+        isOnline = driver.online,
+        lat = driver.lat,
+        lng = driver.lng,
+        activeOrPendingRide = focusRide,
+        strings = strings,
+        displayPickupLabel = mapPickupDisplay,
+      )
+    }
 
     // Active Ride Screen (Original 4-Digit Start PIN / OTP Verification + Complete Ride)
-    AnimatedVisibility(visible = activeRide != null) {
-      activeRide?.let { ride ->
+    if (activeRide != null) {
+      item(key = "active_ride_card") {
+        val ride = activeRide
         var enteredPin by remember(ride.id, ride.sourceCollection) { mutableStateOf("") }
         var pinError by remember(ride.id, ride.sourceCollection) { mutableStateOf<String?>(null) }
         val isRideStarted = ride.status.lowercase() in setOf("started", "ongoing", "in_progress")
@@ -617,161 +687,440 @@ fun HomeTab(
       }
     }
 
-    // Incoming Pending Ride Request Card
-    AnimatedVisibility(visible = nextPendingRide != null) {
-      nextPendingRide?.let { ride ->
+    // Rapido Captain-Style Multi-Request Live Feed
+    if (driver.online && activeRide == null && visiblePendingRides.isNotEmpty()) {
+      item(key = "live_requests_header") {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = RapidoJetBlack,
+            modifier = Modifier.testTag("live_requests_counter"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(9.dp)
+                  .clip(CircleShape)
+                  .background(RapidoYellow),
+              )
+              Text(
+                text = strings.liveRequestsTitle(visiblePendingRides.size),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = RapidoYellow,
+              )
+            }
+          }
+        }
+      }
+
+      items(
+        items = visiblePendingRides,
+        key = { "${it.sourceCollection}/${it.id}" },
+      ) { ride ->
+        val rideKey = "${ride.sourceCollection}/${ride.id}"
+        val seenAt = firstSeenAtMillis[rideKey] ?: nowMillis
+        val elapsedMs = (nowMillis - seenAt).coerceAtLeast(0L)
+        val remainingMs = (RIDE_REQUEST_TIMEOUT_MS - elapsedMs).coerceIn(0L, RIDE_REQUEST_TIMEOUT_MS)
+        val remainingSeconds = ceil(remainingMs / 1000.0).toInt().coerceIn(0, 30)
+        val progressFraction = (remainingMs / RIDE_REQUEST_TIMEOUT_MS.toFloat()).coerceIn(0f, 1f)
+
         val pendingTranslation = if (language == AppLanguage.BN) {
           rideTranslations[RideBengaliTranslator.cacheKeyFor(ride)]
         } else {
           null
         }
-        Surface(
-          shape = RoundedCornerShape(22.dp),
-          color = MaterialTheme.colorScheme.surface,
-          border = BorderStroke(2.5.dp, AmberCaptain),
-          tonalElevation = 6.dp,
-          modifier = Modifier.testTag("incoming_ride_request_card"),
-        ) {
-          Column(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f),
-              ) {
-                Icon(
-                  imageVector = Icons.Filled.NotificationsActive,
-                  contentDescription = null,
-                  tint = AmberCaptain,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                  text = strings.incomingRequestBadge,
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.Bold,
-                  color = Color(0xFFB45309),
-                )
-              }
-              Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-              ) {
-                Text(
-                  text = ride.sourceCollection,
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.onSecondaryContainer,
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-              }
-            }
 
-            RideRouteDetails(
-              ride = ride,
-              strings = strings,
-              distanceLabel = formatDistanceText(driver.lat, driver.lng, ride.pickupLat, ride.pickupLng),
-              translationState = pendingTranslation,
-            )
-
-            VoiceNotePlayerRow(
-              voiceNoteUrl = ride.voiceNoteUrl,
-              isPlaying = playingRideId == ride.id,
-              strings = strings,
-              onTogglePlay = {
-                ringtonePlayer.stop()
-                voiceNotePlayer.togglePlay(
-                  url = ride.voiceNoteUrl,
-                  onStateChanged = { isPlaying ->
-                    playingRideId = if (isPlaying) ride.id else null
-                  },
-                )
+        RapidoCaptainRequestCard(
+          ride = ride,
+          strings = strings,
+          distanceLabel = formatDistanceText(driver.lat, driver.lng, ride.pickupLat, ride.pickupLng),
+          remainingSeconds = remainingSeconds,
+          progressFraction = progressFraction,
+          translationState = pendingTranslation,
+          isPlayingVoice = playingRideId == ride.id,
+          isBusy = isBusy,
+          onTogglePlayVoice = {
+            ringtonePlayer.stop()
+            voiceNotePlayer.togglePlay(
+              url = ride.voiceNoteUrl,
+              context = context,
+              onStateChanged = { isPlaying ->
+                playingRideId = if (isPlaying) ride.id else null
               },
             )
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              OutlinedButton(
-                onClick = {
-                  ringtonePlayer.stop()
-                  voiceNotePlayer.stop()
-                  onRejectRide(ride)
-                },
-                enabled = !isBusy,
-                colors = ButtonDefaults.outlinedButtonColors(
-                  contentColor = OfflineRed,
-                ),
-                border = BorderStroke(1.5.dp, OfflineRed),
-                modifier = Modifier
-                  .weight(1f)
-                  .height(54.dp)
-                  .testTag("reject_ride_button"),
-                shape = RoundedCornerShape(14.dp),
-              ) {
-                Icon(Icons.Filled.Close, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(strings.rejectRide, fontWeight = FontWeight.Bold)
-              }
-
-              Button(
-                onClick = {
-                  ringtonePlayer.stop()
-                  voiceNotePlayer.stop()
-                  onAcceptRide(ride)
-                },
-                enabled = !isBusy,
-                colors = ButtonDefaults.buttonColors(
-                  containerColor = OnlineGreen,
-                  contentColor = Color.White,
-                ),
-                modifier = Modifier
-                  .weight(1.3f)
-                  .height(54.dp)
-                  .testTag("accept_ride_button"),
-                shape = RoundedCornerShape(14.dp),
-              ) {
-                Icon(Icons.Filled.Check, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(strings.acceptRide, fontWeight = FontWeight.Bold)
-              }
-            }
-          }
-        }
+          },
+          onSkip = {
+            ringtonePlayer.stop()
+            voiceNotePlayer.stop()
+            onRejectRide(ride)
+          },
+          onAccept = {
+            ringtonePlayer.stop()
+            voiceNotePlayer.stop()
+            onAcceptRide(ride)
+          },
+        )
       }
     }
 
     // Waiting / Offline Empty Status Card
-    if (activeRide == null && nextPendingRide == null) {
-      Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.Center,
+    if (activeRide == null && visiblePendingRides.isEmpty()) {
+      item(key = "waiting_empty_card") {
+        Surface(
+          shape = RoundedCornerShape(18.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+          modifier = Modifier.fillMaxWidth(),
         ) {
-          if (pendingRidesState is UiState.Loading && driver.online) {
-            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            Spacer(Modifier.width(10.dp))
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+          ) {
+            if (pendingRidesState is UiState.Loading && driver.online) {
+              CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+              Spacer(Modifier.width(10.dp))
+            }
+            Text(
+              text = if (driver.online) strings.waitingForRidesOnline else strings.goOnlineToReceive,
+              style = MaterialTheme.typography.bodyLarge,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RapidoCaptainRequestCard(
+  ride: TotoRide,
+  strings: AppStrings,
+  distanceLabel: String,
+  remainingSeconds: Int,
+  progressFraction: Float,
+  translationState: RideTranslationState?,
+  isPlayingVoice: Boolean,
+  isBusy: Boolean,
+  onTogglePlayVoice: () -> Unit,
+  onSkip: () -> Unit,
+  onAccept: () -> Unit,
+) {
+  val translatedFields = (translationState as? RideTranslationState.Success)?.fields
+  val displayPassengerName = translatedFields?.passengerNameBn?.takeIf { it.isNotBlank() }
+    ?: ride.passengerName.ifBlank { "Passenger" }
+  val displayPickup = translatedFields?.pickupBn?.takeIf { it.isNotBlank() }
+    ?: ride.pickupVillage
+  val displayDestination = translatedFields?.destinationBn?.takeIf { it.isNotBlank() }
+    ?: ride.destination
+
+  val rawVehicle = ride.vehicleType.trim().lowercase()
+  val vehicleLabel = if (rawVehicle.contains("auto")) "Auto" else "E-Rickshaw"
+  val vehicleIcon = if (rawVehicle.contains("auto")) Icons.Filled.LocalTaxi else Icons.Filled.ElectricRickshaw
+
+  Surface(
+    shape = RoundedCornerShape(20.dp),
+    color = MaterialTheme.colorScheme.surface,
+    border = BorderStroke(
+      width = 1.5.dp,
+      color = if (remainingSeconds <= 10) AmberCaptain else RapidoEmerald.copy(alpha = 0.65f),
+    ),
+    tonalElevation = 5.dp,
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("incoming_ride_request_card_${ride.id}"),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+      // Top Shrinking 30s Progress Bar Line
+      LinearProgressIndicator(
+        progress = { progressFraction },
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(6.dp)
+          .testTag("ride_progress_bar_${ride.id}"),
+        color = if (remainingSeconds <= 10) AmberCaptain else RapidoYellow,
+        trackColor = RapidoEmerald.copy(alpha = 0.2f),
+        strokeCap = StrokeCap.Butt,
+      )
+
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        // Card Top Row: Vehicle Tag + Distance + Countdown Pill
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
+          ) {
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = MaterialTheme.colorScheme.primaryContainer,
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Icon(
+                  imageVector = vehicleIcon,
+                  contentDescription = vehicleLabel,
+                  tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier = Modifier.size(14.dp),
+                )
+                Text(
+                  text = vehicleLabel,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+              }
+            }
+
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = OnlineGreenSurface,
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.NearMe,
+                  contentDescription = strings.distanceLabel,
+                  tint = Color(0xFF14532D),
+                  modifier = Modifier.size(13.dp),
+                )
+                Text(
+                  text = distanceLabel,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = Color(0xFF14532D),
+                )
+              }
+            }
+          }
+
+          Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = if (remainingSeconds <= 8) OfflineRed else RapidoJetBlack,
+            modifier = Modifier.testTag("ride_timer_${ride.id}"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Timer,
+                contentDescription = null,
+                tint = if (remainingSeconds <= 8) Color.White else RapidoYellow,
+                modifier = Modifier.size(14.dp),
+              )
+              Text(
+                text = "${remainingSeconds}s",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (remainingSeconds <= 8) Color.White else RapidoYellow,
+              )
+            }
+          }
+        }
+
+        // Translation loading / error note when Bengali mode is active
+        if (translationState is RideTranslationState.Loading) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
+            Text(
+              text = strings.translatingToBengaliNote,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
+        } else if (translationState is RideTranslationState.Error) {
           Text(
-            text = if (driver.online) strings.waitingForRidesOnline else strings.goOnlineToReceive,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            text = "${strings.translationErrorPrefix} ${translationState.message}",
+            style = MaterialTheme.typography.labelSmall,
+            color = OfflineRed,
           )
+        }
+
+        // Vertical Route Indicator (Green Pickup Dot -> Vertical Line -> Red Drop Pin)
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+          ) {
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              modifier = Modifier.width(24.dp),
+            ) {
+              Spacer(Modifier.height(4.dp))
+              Box(
+                modifier = Modifier
+                  .size(12.dp)
+                  .clip(CircleShape)
+                  .background(RapidoEmerald),
+              )
+              Box(
+                modifier = Modifier
+                  .width(2.dp)
+                  .height(28.dp)
+                  .background(MaterialTheme.colorScheme.outlineVariant),
+              )
+              Icon(
+                imageVector = Icons.Filled.LocationOn,
+                contentDescription = strings.destinationLabel,
+                tint = OfflineRed,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Column {
+                Text(
+                  text = strings.pickupLabel,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                  text = displayPickup,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              Column {
+                Text(
+                  text = strings.destinationLabel,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                  text = displayDestination,
+                  style = MaterialTheme.typography.bodyLarge,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+        }
+
+        // Passenger Row
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Person,
+            contentDescription = strings.passengerLabel,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+          )
+          Text(
+            text = displayPassengerName,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+
+        VoiceNotePlayerRow(
+          voiceNoteUrl = ride.voiceNoteUrl,
+          isPlaying = isPlayingVoice,
+          strings = strings,
+          onTogglePlay = onTogglePlayVoice,
+        )
+
+        // Bottom Action Row: Skip + Rapido Yellow ACCEPT RIDE
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          OutlinedButton(
+            onClick = onSkip,
+            enabled = !isBusy,
+            colors = ButtonDefaults.outlinedButtonColors(
+              contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier
+              .height(52.dp)
+              .testTag("reject_ride_button_${ride.id}"),
+            shape = RoundedCornerShape(14.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Close,
+              contentDescription = strings.skipRideBtn,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(strings.skipRideBtn, fontWeight = FontWeight.SemiBold)
+          }
+
+          Button(
+            onClick = onAccept,
+            enabled = !isBusy,
+            colors = ButtonDefaults.buttonColors(
+              containerColor = RapidoYellow,
+              contentColor = RapidoJetBlack,
+            ),
+            modifier = Modifier
+              .weight(1f)
+              .height(52.dp)
+              .testTag("accept_ride_button_${ride.id}"),
+            shape = RoundedCornerShape(14.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Check,
+              contentDescription = null,
+              tint = RapidoJetBlack,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+              text = strings.acceptRide,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.ExtraBold,
+              color = RapidoJetBlack,
+            )
+          }
         }
       }
     }

@@ -275,7 +275,10 @@ class DriverRepository(
 
         val matchingRides = snapshot.documents.mapNotNull { doc ->
           parseIncomingRideIfEligible(doc = doc, uid = uid)
-        }.sortedByDescending { it.createdAt?.seconds ?: it.updatedAt?.seconds ?: 0L }
+        }.sortedWith(
+          compareByDescending<TotoRide> { it.createdAt?.seconds ?: it.updatedAt?.seconds ?: 0L }
+            .thenByDescending { it.createdAt?.nanoseconds ?: it.updatedAt?.nanoseconds ?: 0 }
+        )
 
         trySend(matchingRides)
       }
@@ -322,6 +325,9 @@ class DriverRepository(
       val firestore = requireDb()
       val uid = requireUserId()
       require(ride.id.isNotBlank()) { "Ride ID must not be blank" }
+      val resolvedTotoType = driver.totoType.ifBlank {
+        if (driver.vehicleType.contains("auto", ignoreCase = true)) "Auto" else "E-Rickshaw"
+      }
       val updates = mapOf(
         "status" to "accepted",
         "driverId" to uid,
@@ -331,13 +337,27 @@ class DriverRepository(
         "driverPhoto" to driver.passportPhotoBase64,
         "totoColour" to driver.totoColor,
         "totoName" to driver.vehicleNumber,
+        "totoType" to resolvedTotoType,
         "driverLat" to driver.lat.coerceIn(-90.0, 90.0),
         "driverLng" to driver.lng.coerceIn(-180.0, 180.0),
         "driverStatusMessage" to "Captain is on the way",
         "driverUpdatedAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp(),
       )
-      firestore.collection(collection).document(ride.id).update(updates).await()
+      val docRef = firestore.collection(collection).document(ride.id)
+      firestore.runTransaction { transaction ->
+        val snap = transaction.get(docRef)
+        if (!snap.exists()) {
+          throw IllegalStateException("Ride request no longer exists")
+        }
+        val currentStatus = (snap.getString("status") ?: "").trim().lowercase()
+        val currentDriverId = (snap.getString("driverId") ?: "").trim()
+        if (currentStatus !in PENDING_STATUSES || currentDriverId.isNotEmpty()) {
+          throw IllegalStateException("Ride was already claimed by another captain")
+        }
+        transaction.update(docRef, updates)
+        null
+      }.await()
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e

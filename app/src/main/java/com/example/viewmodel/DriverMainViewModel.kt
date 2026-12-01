@@ -189,8 +189,8 @@ class DriverMainViewModel(
         if (lang != AppLanguage.BN) {
           emptyList()
         } else {
-          val nextPending = (pendingState as? UiState.Success)?.data?.firstOrNull()
-          listOfNotNull(activeRide, nextPending).distinctBy { RideBengaliTranslator.cacheKeyFor(it) }
+          val pendingList = (pendingState as? UiState.Success)?.data.orEmpty().take(25)
+          (listOfNotNull(activeRide) + pendingList).distinctBy { RideBengaliTranslator.cacheKeyFor(it) }
         }
       }.collect { ridesToTranslate ->
         ridesToTranslate.forEach { ride ->
