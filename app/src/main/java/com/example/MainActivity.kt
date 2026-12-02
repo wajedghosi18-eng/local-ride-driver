@@ -67,6 +67,7 @@ import com.example.data.DriverRepository
 import com.example.localization.stringsFor
 import com.example.model.UiState
 import com.example.ui.components.FloatingVoiceCallOverlay
+import com.example.ui.components.HiddenWebRtcAudioBridge
 import com.example.ui.components.UpdatePopupDialog
 import com.example.ui.screens.HomeTab
 import com.example.ui.screens.MyRidesTab
@@ -465,6 +466,14 @@ private fun AuthenticatedDriverRoot(
                 }
               }
             }
+          }
+
+          if (liveActiveRide != null || voiceCallState.status != VoiceCallStatus.IDLE) {
+            HiddenWebRtcAudioBridge(
+              createWebView = { ctx -> viewModel.createVoiceCallWebView(ctx) },
+              onDisposeWebView = { wv -> viewModel.detachVoiceCallWebView(wv) },
+              modifier = Modifier.align(Alignment.TopStart),
+            )
           }
 
           FloatingVoiceCallOverlay(

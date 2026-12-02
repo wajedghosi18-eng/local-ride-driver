@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import android.content.Context
 import android.util.Log
+import android.webkit.WebView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
@@ -386,6 +387,13 @@ class DriverMainViewModel(
         _feedback.emit(err.localizedMessage ?: "Failed to delete profile")
       }
     }
+  }
+
+  fun createVoiceCallWebView(context: Context): WebView? =
+    voiceCallManager?.createConfiguredWebView(context)
+
+  fun detachVoiceCallWebView(webView: WebView) {
+    voiceCallManager?.detachWebView(webView)
   }
 
   fun startVoiceCall(ride: TotoRide, driver: TotoDriver, displayPassengerName: String) {

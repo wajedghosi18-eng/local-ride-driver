@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.content.Context
+import android.view.View
+import android.webkit.WebView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -43,7 +46,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -53,6 +60,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.example.call.VoiceCallStatus
 import com.example.call.VoiceCallUiState
 import com.example.localization.AppStrings
@@ -294,4 +302,34 @@ fun formatCallTimer(totalSeconds: Long): String {
   val mins = safe / 60L
   val secs = safe % 60L
   return "%02d:%02d".format(mins, secs)
+}
+
+@Composable
+fun HiddenWebRtcAudioBridge(
+  createWebView: (Context) -> WebView?,
+  onDisposeWebView: (WebView) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var hostedWebView by remember { mutableStateOf<WebView?>(null) }
+
+  DisposableEffect(Unit) {
+    onDispose {
+      runCatching {
+        hostedWebView?.let(onDisposeWebView)
+      }
+      hostedWebView = null
+    }
+  }
+
+  AndroidView(
+    factory = { ctx ->
+      runCatching {
+        createWebView(ctx)?.also { hostedWebView = it }
+      }.getOrNull() ?: View(ctx)
+    },
+    modifier = modifier
+      .size(1.dp)
+      .alpha(0f)
+      .testTag("hidden_webrtc_audio_bridge"),
+  )
 }
