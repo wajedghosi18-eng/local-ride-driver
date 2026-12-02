@@ -267,7 +267,12 @@ class OnboardingViewModel(
       )
       val saveResult = repository.saveDriverProfile(driver)
       saveResult.onSuccess {
-        prefs.saveSignedInSession(uid, email, s.fullName.trim())
+        prefs.saveSignedInSession(
+          uid = uid,
+          email = email,
+          displayName = s.fullName.trim(),
+          photoUrl = prefs.getSavedPhotoUrl().orEmpty(),
+        )
         prefs.saveLanguage(s.language)
         prefs.setOnboardingComplete(true)
         _state.update { it.copy(isSubmitting = false) }

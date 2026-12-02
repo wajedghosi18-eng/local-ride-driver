@@ -327,21 +327,148 @@ class DriverRepository(
       val firestore = requireDb()
       val uid = requireUserId()
       require(ride.id.isNotBlank()) { "Ride ID must not be blank" }
-      val resolvedTotoType = driver.totoType.ifBlank {
-        if (driver.vehicleType.contains("auto", ignoreCase = true)) "Auto" else "E-Rickshaw"
+
+      // Fetch latest driver profile from toto_drivers/{driverId} to ensure real photoUrl/profilePhoto/avatarUrl
+      val candidateDriverIds = listOf(driver.id, driver.userId, uid)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+
+      var remoteDriverData: Map<String, Any>? = null
+      for (candidateId in candidateDriverIds) {
+        val docSnap = try {
+          firestore.collection(COLLECTION_DRIVERS).document(candidateId).get().await()
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.w(TAG, "Unable to fetch $COLLECTION_DRIVERS/$candidateId before accept: ${e.message}")
+          null
+        }
+        if (docSnap != null && docSnap.exists()) {
+          remoteDriverData = docSnap.data
+          break
+        }
       }
+
+      fun firstNonBlank(vararg values: Any?): String =
+        values.firstNotNullOfOrNull { raw ->
+          (raw as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        }.orEmpty()
+
+      val rawRemoteOrModelPhoto = firstNonBlank(
+        remoteDriverData?.get("photoUrl"),
+        remoteDriverData?.get("profilePhoto"),
+        remoteDriverData?.get("avatarUrl"),
+        remoteDriverData?.get("driverPhotoUrl"),
+        remoteDriverData?.get("captainPhoto"),
+        remoteDriverData?.get("passportPhotoUrl"),
+        remoteDriverData?.get("driverPhoto"),
+        driver.photoUrl,
+        driver.profilePhoto,
+        driver.avatarUrl,
+      )
+      val normalizedRemoteOrModelPhoto = when {
+        rawRemoteOrModelPhoto.isEmpty() -> ""
+        !rawRemoteOrModelPhoto.startsWith("/") &&
+          !rawRemoteOrModelPhoto.contains("://") &&
+          !rawRemoteOrModelPhoto.startsWith("data:", ignoreCase = true) &&
+          rawRemoteOrModelPhoto.length > 100 -> "data:image/jpeg;base64,$rawRemoteOrModelPhoto"
+        else -> rawRemoteOrModelPhoto
+      }
+
+      val rawPassportBase64 = firstNonBlank(
+        remoteDriverData?.get("passportPhotoBase64"),
+        driver.passportPhotoBase64,
+      )
+      val normalizedPassportDataUrl = when {
+        rawPassportBase64.isEmpty() -> ""
+        rawPassportBase64.startsWith("http://", ignoreCase = true) ||
+          rawPassportBase64.startsWith("https://", ignoreCase = true) ||
+          rawPassportBase64.startsWith("data:image", ignoreCase = true) -> rawPassportBase64
+        else -> "data:image/jpeg;base64,$rawPassportBase64"
+      }
+
+      val authOrPrefsPhotoUrl = firstNonBlank(
+        auth?.currentUser?.photoUrl?.toString(),
+        appContext?.let { DriverPrefs(it).getSavedPhotoUrl() },
+      )
+
+      val resolvedDriverPhotoUrl = firstNonBlank(
+        normalizedRemoteOrModelPhoto,
+        normalizedPassportDataUrl,
+        authOrPrefsPhotoUrl,
+      )
+
+      val resolvedDriverName = firstNonBlank(
+        remoteDriverData?.get("fullName"),
+        remoteDriverData?.get("driverName"),
+        remoteDriverData?.get("name"),
+        driver.fullName,
+        auth?.currentUser?.displayName,
+        "Driver",
+      ).take(100)
+
+      val resolvedDriverPhone = firstNonBlank(
+        remoteDriverData?.get("mobileNumber"),
+        remoteDriverData?.get("phone"),
+        driver.mobileNumber,
+      )
+
+      val resolvedDriverEmail = firstNonBlank(
+        remoteDriverData?.get("email"),
+        driver.email,
+        auth?.currentUser?.email,
+      )
+
+      val resolvedTotoType = firstNonBlank(
+        remoteDriverData?.get("totoType"),
+        driver.totoType,
+      )
+      val resolvedRawVehicleType = firstNonBlank(
+        remoteDriverData?.get("vehicleType"),
+        driver.vehicleType,
+      )
+      val resolvedVehicleType = resolvedTotoType.ifBlank {
+        when {
+          resolvedRawVehicleType.contains("auto", ignoreCase = true) -> "Auto"
+          resolvedRawVehicleType.contains("bike", ignoreCase = true) -> "Bike"
+          else -> "E-Rickshaw"
+        }
+      }
+
+      val resolvedVehicleColor = firstNonBlank(
+        remoteDriverData?.get("vehicleColor"),
+        remoteDriverData?.get("totoColor"),
+        remoteDriverData?.get("totoColour"),
+        driver.totoColor,
+        "Yellow",
+      )
+
+      val resolvedVehicleNumber = firstNonBlank(
+        remoteDriverData?.get("vehicleNumber"),
+        remoteDriverData?.get("totoName"),
+        driver.vehicleNumber,
+      )
+
+      val resolvedLat = (remoteDriverData?.get("lat") as? Number)?.toDouble() ?: driver.lat
+      val resolvedLng = (remoteDriverData?.get("lng") as? Number)?.toDouble() ?: driver.lng
+
       val updates = mapOf(
         "status" to "accepted",
         "driverId" to uid,
-        "driverName" to driver.fullName.take(100),
-        "driverPhone" to driver.mobileNumber,
-        "driverEmail" to driver.email,
-        "driverPhoto" to driver.passportPhotoBase64,
-        "totoColour" to driver.totoColor,
-        "totoName" to driver.vehicleNumber,
-        "totoType" to resolvedTotoType,
-        "driverLat" to driver.lat.coerceIn(-90.0, 90.0),
-        "driverLng" to driver.lng.coerceIn(-180.0, 180.0),
+        "driverName" to resolvedDriverName,
+        "driverPhone" to resolvedDriverPhone,
+        "driverEmail" to resolvedDriverEmail,
+        "driverPhotoUrl" to resolvedDriverPhotoUrl,
+        "captainPhoto" to resolvedDriverPhotoUrl,
+        "driverPhoto" to resolvedDriverPhotoUrl.ifBlank { rawPassportBase64 },
+        "vehicleType" to resolvedVehicleType,
+        "vehicleColor" to resolvedVehicleColor,
+        "totoColour" to resolvedVehicleColor,
+        "totoName" to resolvedVehicleNumber,
+        "totoType" to resolvedVehicleType,
+        "driverLat" to resolvedLat.coerceIn(-90.0, 90.0),
+        "driverLng" to resolvedLng.coerceIn(-180.0, 180.0),
         "driverStatusMessage" to "Captain is on the way",
         "driverUpdatedAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp(),
