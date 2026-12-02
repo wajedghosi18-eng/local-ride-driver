@@ -43,6 +43,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ElectricRickshaw
@@ -140,12 +141,14 @@ fun HomeTab(
   liveActiveRide: TotoRide?,
   activeRideMessages: List<RideMessage>,
   rideTranslations: Map<String, RideTranslationState>,
+  isVoiceCallActive: Boolean = false,
   isBusy: Boolean,
   onToggleOnline: (Boolean, Double, Double) -> Unit,
   onAcceptRide: (TotoRide) -> Unit,
   onStartRideWithOtp: (TotoRide) -> Unit,
   onRejectRide: (TotoRide) -> Unit,
   onCompleteRide: (TotoRide) -> Unit,
+  onCallPassenger: (TotoRide, String) -> Unit = { _, _ -> },
   onSendVoiceMessage: (TotoRide, String, Int) -> Unit,
 ) {
   val context = LocalContext.current
@@ -514,6 +517,70 @@ fun HomeTab(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
               )
+            }
+
+            // Privacy-Protected In-App Internet Voice Call Button (No Phone Numbers, No ACTION_DIAL)
+            val activePassengerDisplay = (translationState as? RideTranslationState.Success)
+              ?.fields?.passengerNameBn?.takeIf { it.isNotBlank() }
+              ?: ride.passengerName.ifBlank { "Passenger" }
+
+            val callMicPermissionLauncher = rememberLauncherForActivityResult(
+              contract = ActivityResultContracts.RequestPermission()
+            ) { granted ->
+              if (granted) {
+                ringtonePlayer.stop()
+                voiceNotePlayer.stop()
+                onCallPassenger(ride, activePassengerDisplay)
+              } else {
+                Toast.makeText(context, strings.voiceCallMicPermissionDenied, Toast.LENGTH_SHORT).show()
+              }
+            }
+
+            Button(
+              onClick = {
+                val hasMic = ContextCompat.checkSelfPermission(
+                  context,
+                  Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasMic) {
+                  ringtonePlayer.stop()
+                  voiceNotePlayer.stop()
+                  onCallPassenger(ride, activePassengerDisplay)
+                } else {
+                  callMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+              },
+              enabled = !isBusy && !isVoiceCallActive,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = RapidoEmerald,
+                contentColor = Color.White,
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .testTag("voice_call_passenger_button"),
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              Icon(Icons.Filled.Call, contentDescription = strings.callPassengerBtn)
+              Spacer(Modifier.width(8.dp))
+              Text(
+                text = strings.callPassengerBtn,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+              )
+              Spacer(Modifier.width(8.dp))
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color.White.copy(alpha = 0.22f),
+              ) {
+                Text(
+                  text = strings.voiceCallNoNumberTag,
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = Color.White,
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                )
+              }
             }
 
             VoiceNotePlayerRow(

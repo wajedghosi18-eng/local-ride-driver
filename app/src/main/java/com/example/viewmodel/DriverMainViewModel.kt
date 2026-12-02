@@ -1,11 +1,14 @@
 package com.example.viewmodel
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.ai.RideBengaliTranslator
 import com.example.ai.RideTranslationState
+import com.example.call.VoiceCallUiState
+import com.example.call.WebRtcVoiceCallManager
 import com.example.data.DriverPrefs
 import com.example.data.DriverRepository
 import com.example.model.AppLanguage
@@ -38,9 +41,19 @@ class DriverMainViewModel(
   private val repository: DriverRepository,
   private val prefs: DriverPrefs,
   private val currentUserId: String,
+  appContext: Context? = null,
 ) : ViewModel() {
 
   private val _dismissedRideKeys = MutableStateFlow<Set<String>>(emptySet())
+  private val voiceCallManager: WebRtcVoiceCallManager? = appContext?.let { ctx ->
+    WebRtcVoiceCallManager(
+      context = ctx,
+      firestoreProvider = { repository.firestoreInstance() },
+      userIdProvider = { currentUserId },
+    )
+  }
+  val voiceCallState: StateFlow<VoiceCallUiState> =
+    voiceCallManager?.callState ?: MutableStateFlow(VoiceCallUiState()).asStateFlow()
 
   val driverProfileState: StateFlow<UiState<TotoDriver?>> =
     repository.observeDriverProfile(currentUserId)
@@ -177,6 +190,21 @@ class DriverMainViewModel(
   init {
     checkAppUpdate()
     observeBengaliTranslations()
+    observeVoiceCallSignaling()
+  }
+
+  private fun observeVoiceCallSignaling() {
+    val manager = voiceCallManager ?: return
+    viewModelScope.launch {
+      activeRideState.collect { ride ->
+        manager.observeRideSignaling(ride)
+      }
+    }
+    viewModelScope.launch {
+      manager.callEvents.collect { msg ->
+        _feedback.emit(msg)
+      }
+    }
   }
 
   private fun observeBengaliTranslations() {
@@ -358,6 +386,31 @@ class DriverMainViewModel(
         _feedback.emit(err.localizedMessage ?: "Failed to delete profile")
       }
     }
+  }
+
+  fun startVoiceCall(ride: TotoRide, driver: TotoDriver, displayPassengerName: String) {
+    voiceCallManager?.startOutgoingCall(ride, driver, displayPassengerName)
+  }
+
+  fun answerVoiceCall() {
+    voiceCallManager?.answerIncomingCall()
+  }
+
+  fun toggleVoiceCallMute() {
+    voiceCallManager?.toggleMute()
+  }
+
+  fun toggleVoiceCallSpeaker() {
+    voiceCallManager?.toggleSpeaker()
+  }
+
+  fun endVoiceCall() {
+    voiceCallManager?.endCall(notifyRemote = true)
+  }
+
+  override fun onCleared() {
+    voiceCallManager?.release()
+    super.onCleared()
   }
 
   private companion object {

@@ -41,9 +41,11 @@ class DriverRepository(
     appContext = context.applicationContext,
   )
 
+  fun firestoreInstance(): FirebaseFirestore? =
+    db ?: appContext?.let { safeFirestore(it) }
+
   private fun requireDb(): FirebaseFirestore =
-    db
-      ?: appContext?.let { safeFirestore(it) }
+    firestoreInstance()
       ?: throw IllegalStateException(
         lastInitError?.let { "Firebase Firestore is not initialized ($it)." }
           ?: "Firebase Firestore is not initialized."

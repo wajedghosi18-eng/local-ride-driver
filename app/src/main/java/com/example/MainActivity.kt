@@ -61,10 +61,12 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.configureAppCheck
 import com.example.auth.GoogleAuthHelper
+import com.example.call.VoiceCallStatus
 import com.example.data.DriverPrefs
 import com.example.data.DriverRepository
 import com.example.localization.stringsFor
 import com.example.model.UiState
+import com.example.ui.components.FloatingVoiceCallOverlay
 import com.example.ui.components.UpdatePopupDialog
 import com.example.ui.screens.HomeTab
 import com.example.ui.screens.MyRidesTab
@@ -221,6 +223,7 @@ private fun AuthenticatedDriverRoot(
           repository = DriverRepository.createSafe(app, currentUserId),
           prefs = DriverPrefs(app),
           currentUserId = currentUserId,
+          appContext = app.applicationContext,
         )
       }
     },
@@ -232,6 +235,7 @@ private fun AuthenticatedDriverRoot(
   val liveActiveRide by viewModel.activeRideState.collectAsStateWithLifecycle()
   val activeRideMessages by viewModel.activeRideMessagesState.collectAsStateWithLifecycle()
   val rideTranslations by viewModel.rideTranslations.collectAsStateWithLifecycle()
+  val voiceCallState by viewModel.voiceCallState.collectAsStateWithLifecycle()
   val language by viewModel.language.collectAsStateWithLifecycle()
   val updateVersion by viewModel.updateVersionToShow.collectAsStateWithLifecycle()
   val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
@@ -297,7 +301,8 @@ private fun AuthenticatedDriverRoot(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
           val useRail = maxWidth >= 600.dp
 
-          Scaffold(
+          Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
@@ -400,6 +405,7 @@ private fun AuthenticatedDriverRoot(
                     liveActiveRide = liveActiveRide,
                     activeRideMessages = activeRideMessages,
                     rideTranslations = rideTranslations,
+                    isVoiceCallActive = voiceCallState.status != VoiceCallStatus.IDLE,
                     isBusy = isBusy,
                     onToggleOnline = { online, lat, lng ->
                       viewModel.toggleOnline(online, lat, lng)
@@ -415,6 +421,9 @@ private fun AuthenticatedDriverRoot(
                     },
                     onCompleteRide = { ride ->
                       viewModel.updateRideStatus(ride, "completed")
+                    },
+                    onCallPassenger = { ride, displayPassengerName ->
+                      viewModel.startVoiceCall(ride, driver, displayPassengerName)
                     },
                     onSendVoiceMessage = { ride, voiceBase64, durationSec ->
                       viewModel.sendRideVoiceMessage(ride, driver, voiceBase64, durationSec)
@@ -456,6 +465,17 @@ private fun AuthenticatedDriverRoot(
                 }
               }
             }
+          }
+
+          FloatingVoiceCallOverlay(
+            callState = voiceCallState,
+            strings = strings,
+            onToggleMute = { viewModel.toggleVoiceCallMute() },
+            onToggleSpeaker = { viewModel.toggleVoiceCallSpeaker() },
+            onAnswerCall = { viewModel.answerVoiceCall() },
+            onEndCall = { viewModel.endVoiceCall() },
+            modifier = Modifier.align(Alignment.TopCenter),
+          )
           }
         }
 

@@ -205,21 +205,6 @@ object MediaAndLocationUtils {
     }
   }
 
-  fun launchDialer(context: Context, phone: String): Boolean {
-    val clean = phone.trim()
-    if (clean.isEmpty()) return false
-    return try {
-      val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean")).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
-      context.startActivity(intent)
-      true
-    } catch (e: Exception) {
-      Log.w(TAG, "Failed to open dialer: ${e.message}")
-      false
-    }
-  }
-
   fun launchSms(context: Context, phone: String, body: String = ""): Boolean {
     val clean = phone.trim()
     if (clean.isEmpty()) return false

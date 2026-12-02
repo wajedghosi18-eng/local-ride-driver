@@ -100,6 +100,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.play.services.location)
+  implementation(libs.stream.webrtc.android)
 
   // Unused template dependencies commented out for APK size and build speed:
   // implementation(libs.androidx.credentials)
