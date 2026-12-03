@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -451,7 +452,7 @@ fun HomeTab(
       )
     }
 
-    // Active Ride Screen (Clean Passenger & Route Info + Navigation + Voice/SMS + Direct Complete Ride)
+    // Active Ride Screen (2-Stage Pickup -> Drop Turn-by-Turn Navigation + Voice/SMS + Trip Controls)
     if (activeRide != null) {
       item(key = "active_ride_card") {
         val ride = activeRide
@@ -460,6 +461,12 @@ fun HomeTab(
         } else {
           null
         }
+        val translatedFields = (translationState as? RideTranslationState.Success)?.fields
+        val displayPickupAddress = translatedFields?.pickupBn?.takeIf { it.isNotBlank() }
+          ?: ride.pickupVillage
+        val displayDestinationAddress = translatedFields?.destinationBn?.takeIf { it.isNotBlank() }
+          ?: ride.destination
+        val isTripInProgress = ride.status.trim().lowercase() in setOf("in_progress", "started", "ongoing")
 
         Surface(
           shape = RoundedCornerShape(22.dp),
@@ -473,12 +480,31 @@ fun HomeTab(
               .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            Text(
-              text = strings.activeRideBanner,
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.primary,
-            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = strings.activeRideBanner,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+              )
+              Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (isTripInProgress) OnlineGreen else RapidoYellow,
+                modifier = Modifier.testTag("active_ride_stage_badge"),
+              ) {
+                Text(
+                  text = if (isTripInProgress) strings.goingToDropStageBadge else strings.goingToPickupStageBadge,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = if (isTripInProgress) Color.White else RapidoJetBlack,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                )
+              }
+            }
 
             RideRouteDetails(
               ride = ride,
@@ -487,15 +513,29 @@ fun HomeTab(
               translationState = translationState,
             )
 
-            // 1-Tap Google Maps Turn-by-Turn Navigation Button
+            // 2-Stage Google Maps Turn-by-Turn Navigation Button (Pickup Leg -> Drop Leg)
+            val navButtonText = if (isTripInProgress) {
+              strings.navigateToDropLabel(displayDestinationAddress)
+            } else {
+              strings.navigateToPickupLabel(displayPickupAddress)
+            }
             Button(
               onClick = {
-                val launched = MediaAndLocationUtils.launchGoogleMapsNavigation(
-                  context = context,
-                  pickupLat = ride.pickupLat,
-                  pickupLng = ride.pickupLng,
-                  pickupAddress = ride.pickupVillage,
-                )
+                val launched = if (isTripInProgress) {
+                  MediaAndLocationUtils.launchGoogleMapsNavigation(
+                    context = context,
+                    targetLat = ride.destLat,
+                    targetLng = ride.destLng,
+                    targetAddress = ride.destination,
+                  )
+                } else {
+                  MediaAndLocationUtils.launchGoogleMapsNavigation(
+                    context = context,
+                    targetLat = ride.pickupLat,
+                    targetLng = ride.pickupLng,
+                    targetAddress = ride.pickupVillage,
+                  )
+                }
                 if (!launched) {
                   Toast.makeText(context, strings.mapsLaunchFailedNote, Toast.LENGTH_SHORT).show()
                 }
@@ -504,19 +544,53 @@ fun HomeTab(
                 containerColor = OnlineGreen,
                 contentColor = Color.White,
               ),
+              contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
               modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
+                .heightIn(min = 56.dp)
                 .testTag("navigate_google_maps_button"),
               shape = RoundedCornerShape(14.dp),
             ) {
               Icon(Icons.Filled.Navigation, contentDescription = null)
               Spacer(Modifier.width(8.dp))
               Text(
-                text = strings.navigateGoogleMapsBtn,
+                text = navButtonText,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
               )
+            }
+
+            if (!isTripInProgress) {
+              Button(
+                onClick = {
+                  ringtonePlayer.stop()
+                  voiceNotePlayer.stop()
+                  onStartRideWithOtp(ride)
+                },
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = RapidoYellow,
+                  contentColor = RapidoJetBlack,
+                ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .heightIn(min = 56.dp)
+                  .testTag("reached_pickup_start_trip_button"),
+                shape = RoundedCornerShape(14.dp),
+              ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                  text = strings.reachedPickupStartTripBtn,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.ExtraBold,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
             }
 
             // Privacy-Protected In-App Internet Voice Call Button (No Phone Numbers, No ACTION_DIAL)
@@ -610,29 +684,31 @@ fun HomeTab(
               onSendVoice = { b64, sec -> onSendVoiceMessage(ride, b64, sec) },
             )
 
-            Button(
-              onClick = {
-                voiceNotePlayer.stop()
-                onCompleteRide(ride)
-              },
-              enabled = !isBusy,
-              colors = ButtonDefaults.buttonColors(
-                containerColor = OnlineGreen,
-                contentColor = Color.White,
-              ),
-              modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-                .testTag("home_complete_ride_button"),
-              shape = RoundedCornerShape(14.dp),
-            ) {
-              Icon(Icons.Filled.Check, contentDescription = null)
-              Spacer(Modifier.width(8.dp))
-              Text(
-                strings.completeRide,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-              )
+            if (isTripInProgress) {
+              Button(
+                onClick = {
+                  voiceNotePlayer.stop()
+                  onCompleteRide(ride)
+                },
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = OnlineGreen,
+                  contentColor = Color.White,
+                ),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(54.dp)
+                  .testTag("home_complete_ride_button"),
+                shape = RoundedCornerShape(14.dp),
+              ) {
+                Icon(Icons.Filled.Check, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                  strings.completeRide,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
             }
           }
         }

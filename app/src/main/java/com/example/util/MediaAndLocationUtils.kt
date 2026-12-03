@@ -157,16 +157,17 @@ object MediaAndLocationUtils {
 
   fun launchGoogleMapsNavigation(
     context: Context,
-    pickupLat: Double,
-    pickupLng: Double,
-    pickupAddress: String,
+    targetLat: Double,
+    targetLng: Double,
+    targetAddress: String,
   ): Boolean {
-    val hasCoords = pickupLat != 0.0 || pickupLng != 0.0
-    val navUri = if (hasCoords) {
-      Uri.parse("google.navigation:q=$pickupLat,$pickupLng")
+    val hasCoords = targetLat != 0.0 || targetLng != 0.0
+    val target = if (hasCoords) {
+      "$targetLat,$targetLng"
     } else {
-      Uri.parse("google.navigation:q=${Uri.encode(pickupAddress.ifBlank { "Pickup" })}")
+      targetAddress.trim().ifBlank { "Destination" }
     }
+    val navUri = Uri.parse("google.navigation:q=${Uri.encode(target)}&mode=d")
 
     val mapsIntent = Intent(Intent.ACTION_VIEW, navUri).apply {
       setPackage("com.google.android.apps.maps")
@@ -188,11 +189,7 @@ object MediaAndLocationUtils {
     } catch (_: Exception) {
     }
 
-    val destinationQuery = if (hasCoords) {
-      "$pickupLat,$pickupLng"
-    } else {
-      Uri.encode(pickupAddress.ifBlank { "Pickup" })
-    }
+    val destinationQuery = Uri.encode(target)
     val webUri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$destinationQuery&travelmode=driving")
     return try {
       context.startActivity(Intent(Intent.ACTION_VIEW, webUri).apply {

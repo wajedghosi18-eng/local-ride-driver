@@ -164,6 +164,8 @@ data class TotoRide(
   val destination: String = "",
   val pickupLat: Double = 0.0,
   val pickupLng: Double = 0.0,
+  val destLat: Double = 0.0,
+  val destLng: Double = 0.0,
   val voiceNoteUrl: String = "",
   val status: String = "pending",
   val driverId: String = "",

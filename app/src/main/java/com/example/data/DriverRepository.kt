@@ -505,9 +505,9 @@ class DriverRepository(
       require(ride.id.isNotBlank()) { "Ride ID must not be blank" }
       firestore.collection(collection).document(ride.id).update(
         mapOf(
-          "status" to "started",
+          "status" to "in_progress",
           "otpVerified" to true,
-          "driverStatusMessage" to "Trip started",
+          "driverStatusMessage" to "Trip in progress • Going to Drop",
           "startedAt" to FieldValue.serverTimestamp(),
           "driverUpdatedAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp(),
@@ -551,10 +551,10 @@ class DriverRepository(
       val firestore = requireDb()
       requireUserId()
       require(ride.id.isNotBlank()) { "Ride ID must not be blank" }
-      require(newStatus in setOf("arrived", "started", "completed", "cancelled")) { "Invalid target status" }
+      require(newStatus in setOf("arrived", "in_progress", "started", "completed", "cancelled")) { "Invalid target status" }
       val statusMessage = when (newStatus) {
         "arrived" -> "Captain has arrived at pickup"
-        "started" -> "Trip started"
+        "in_progress", "started" -> "Trip in progress • Going to Drop"
         "completed" -> "Ride completed"
         else -> "Ride cancelled"
       }
@@ -566,7 +566,7 @@ class DriverRepository(
       )
       if (newStatus == "arrived") {
         updates["arrivedAt"] = FieldValue.serverTimestamp()
-      } else if (newStatus == "started") {
+      } else if (newStatus == "in_progress" || newStatus == "started") {
         updates["startedAt"] = FieldValue.serverTimestamp()
       } else if (newStatus == "completed") {
         updates["completedAt"] = FieldValue.serverTimestamp()
@@ -796,6 +796,8 @@ class DriverRepository(
 
     val pickupLat = extractCoordinate(data, isLat = true)
     val pickupLng = extractCoordinate(data, isLat = false)
+    val destLat = extractDestCoordinate(data, isLat = true)
+    val destLng = extractDestCoordinate(data, isLat = false)
 
     val vehicleType = listOf("vehicleType", "vehicle", "rideType", "cabType")
       .firstNotNullOfOrNull { key -> (data[key] as? String)?.trim()?.takeIf { it.isNotEmpty() } }
@@ -831,6 +833,8 @@ class DriverRepository(
       destination = destination,
       pickupLat = pickupLat,
       pickupLng = pickupLng,
+      destLat = destLat,
+      destLng = destLng,
       voiceNoteUrl = (data["voiceNoteUrl"] as? String)?.trim().orEmpty(),
       status = (data["status"] as? String)?.trim()?.ifEmpty { "pending" } ?: "pending",
       driverId = (data["driverId"] as? String)?.trim().orEmpty(),
@@ -857,6 +861,26 @@ class DriverRepository(
     }
     val nested = listOf("pickupCoords", "pickupLocationCoords", "pickupPoint", "customerLocation", "location")
       .firstNotNullOfOrNull { data[it] }
+    return extractNestedLatLng(nested, isLat)
+  }
+
+  private fun extractDestCoordinate(data: Map<String, Any>, isLat: Boolean): Double {
+    val keys = if (isLat) {
+      listOf("destLat", "destinationLat", "dropLat", "drop_lat", "destination_lat", "toLat")
+    } else {
+      listOf("destLng", "destinationLng", "dropLng", "drop_lng", "destination_lng", "toLng", "destLon", "dropLon", "destinationLon")
+    }
+    for (key in keys) {
+      val value = data[key]
+      val parsed = (value as? Number)?.toDouble() ?: (value as? String)?.toDoubleOrNull()
+      if (parsed != null && parsed != 0.0) return parsed
+    }
+    val nested = listOf("dropCoords", "destinationCoords", "dropPoint", "destinationPoint", "destinationLocation", "dropLocation")
+      .firstNotNullOfOrNull { data[it] }
+    return extractNestedLatLng(nested, isLat)
+  }
+
+  private fun extractNestedLatLng(nested: Any?, isLat: Boolean): Double {
     if (nested is GeoPoint) {
       return if (isLat) nested.latitude else nested.longitude
     }
