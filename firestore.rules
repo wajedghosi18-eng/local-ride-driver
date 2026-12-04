@@ -28,7 +28,7 @@ service cloud.firestore {
     }
 
     function isValidVehicleType(v) {
-      return v in ['toto', 'auto', 'bike'];
+      return v in ['toto', 'auto', 'bike', 'Toto', 'Auto', 'Bike'];
     }
 
     function isValidDriverStatus(s) {
@@ -52,13 +52,23 @@ service cloud.firestore {
              data.lng is number && data.lng >= -180.0 && data.lng <= 180.0 &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp && data.updatedAt <= request.time &&
+             (!('uid' in data) || (data.uid is string && data.uid.size() <= 128)) &&
+             (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 20)) &&
+             (!('locality' in data) || (data.locality is string && data.locality.size() <= 120)) &&
+             (!('pinCode' in data) || (data.pinCode is string && data.pinCode.size() <= 12)) &&
+             (!('vehicleColor' in data) || (data.vehicleColor is string && data.vehicleColor.size() <= 40)) &&
+             (!('aadhaarNumber' in data) || (data.aadhaarNumber is string && data.aadhaarNumber.size() <= 20)) &&
              (!('vehicleNumber' in data) || (data.vehicleNumber is string && data.vehicleNumber.size() <= 30)) &&
              (!('emergencyContact' in data) || (data.emergencyContact is string && data.emergencyContact.size() <= 20)) &&
              (!('passportPhotoBase64' in data) || (data.passportPhotoBase64 is string && data.passportPhotoBase64.size() <= 300000)) &&
+             (!('passportPhotoUrl' in data) || (data.passportPhotoUrl is string && data.passportPhotoUrl.size() <= 300000)) &&
              (!('aadhaarFrontBase64' in data) || (data.aadhaarFrontBase64 is string && data.aadhaarFrontBase64.size() <= 300000)) &&
+             (!('aadhaarFrontUrl' in data) || (data.aadhaarFrontUrl is string && data.aadhaarFrontUrl.size() <= 300000)) &&
              (!('aadhaarBackBase64' in data) || (data.aadhaarBackBase64 is string && data.aadhaarBackBase64.size() <= 300000)) &&
+             (!('aadhaarBackUrl' in data) || (data.aadhaarBackUrl is string && data.aadhaarBackUrl.size() <= 300000)) &&
              (!('termsAccepted' in data) || data.termsAccepted is bool) &&
-             (!('termsAcceptedAt' in data) || data.termsAcceptedAt is timestamp);
+             (!('termsAcceptedAt' in data) || data.termsAcceptedAt is timestamp) &&
+             (!('registrationCompleted' in data) || data.registrationCompleted is bool);
     }
 
     function isValidRideStatus(s) {
@@ -86,7 +96,10 @@ service cloud.firestore {
     // Drivers collection: strictly isolated per authenticated driver UID (PII protected)
     match /toto_drivers/{driverId} {
       allow get: if isSignedIn() && isValidId(driverId) && request.auth.uid == driverId;
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        (request.auth.token.email != null && resource.data.email == request.auth.token.email)
+      );
 
       allow create: if isSignedIn() &&
                        isValidId(driverId) &&
@@ -98,12 +111,14 @@ service cloud.firestore {
                          'status', 'isOnline', 'lat', 'lng', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'email', 'language', 'vehicleType', 'district', 'village',
-                         'fullName', 'mobileNumber', 'totoColor', 'totoColorHex',
-                         'vehicleNumber', 'emergencyContact',
-                         'passportPhotoBase64', 'aadhaarFrontBase64', 'aadhaarBackBase64',
+                         'userId', 'uid', 'email', 'language', 'vehicleType', 'district', 'locality', 'village', 'pinCode',
+                         'fullName', 'mobileNumber', 'mobile', 'totoColor', 'vehicleColor', 'totoColorHex',
+                         'vehicleNumber', 'emergencyContact', 'aadhaarNumber',
+                         'passportPhotoBase64', 'passportPhotoUrl',
+                         'aadhaarFrontBase64', 'aadhaarFrontUrl',
+                         'aadhaarBackBase64', 'aadhaarBackUrl',
                          'status', 'isOnline', 'lat', 'lng',
-                         'termsAccepted', 'termsAcceptedAt', 'createdAt', 'updatedAt'
+                         'termsAccepted', 'termsAcceptedAt', 'registrationCompleted', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt <= request.time &&
                        isValidDriver(incoming());
@@ -118,11 +133,13 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['isOnline', 'lat', 'lng', 'updatedAt']) ||
                          // Action 2: Edit driver profile / language / documents / terms acceptance
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'language', 'vehicleType', 'district', 'village',
-                           'fullName', 'mobileNumber', 'totoColor', 'totoColorHex',
-                           'vehicleNumber', 'emergencyContact',
-                           'passportPhotoBase64', 'aadhaarFrontBase64', 'aadhaarBackBase64',
-                           'termsAccepted', 'termsAcceptedAt', 'updatedAt'
+                           'language', 'vehicleType', 'district', 'locality', 'village', 'pinCode',
+                           'fullName', 'mobileNumber', 'mobile', 'totoColor', 'vehicleColor', 'totoColorHex',
+                           'vehicleNumber', 'emergencyContact', 'aadhaarNumber',
+                           'passportPhotoBase64', 'passportPhotoUrl',
+                           'aadhaarFrontBase64', 'aadhaarFrontUrl',
+                           'aadhaarBackBase64', 'aadhaarBackUrl',
+                           'termsAccepted', 'termsAcceptedAt', 'registrationCompleted', 'updatedAt'
                          ])
                        );
 

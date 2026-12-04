@@ -1,19 +1,30 @@
 package com.example.auth
 
+import android.app.Activity
 import android.content.Context
 import android.util.Log
 import android.util.Patterns
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.example.R
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -240,6 +251,60 @@ object GoogleAuthHelper {
     )
   }
 
+  suspend fun signInWithGoogle(context: Context): Result<GoogleSignInAccountResult> {
+    ensureFirebaseInitialized(context)
+    val clientId = try {
+      context.getString(R.string.default_web_client_id).trim()
+    } catch (_: Exception) {
+      ""
+    }
+    if (clientId.isEmpty()) {
+      return Result.failure(IllegalStateException("Google Sign-In configuration missing (default_web_client_id)."))
+    }
+    val credentialManager = CredentialManager.create(context)
+    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    val request = GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
+    return try {
+      val activityContext = context as? Activity ?: context
+      val cred = credentialManager.getCredential(activityContext, request).credential
+      if (cred is CustomCredential &&
+        cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+      ) {
+        val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+        val auth = safeAuth(context) ?: Firebase.auth
+        val authResult = auth.signInWithCredential(
+          GoogleAuthProvider.getCredential(googleCred.idToken, null)
+        ).await()
+        val fbUser = authResult.user
+        val email = fbUser?.email?.takeIf { it.isNotBlank() } ?: googleCred.id
+        val uid = fbUser?.uid?.takeIf { it.isNotBlank() } ?: uidForEmail(email)
+        val displayName = fbUser?.displayName?.takeIf { it.isNotBlank() }
+          ?: googleCred.displayName.orEmpty()
+        val photoUrl = fbUser?.photoUrl?.toString()
+          ?: googleCred.profilePictureUri?.toString().orEmpty()
+        Result.success(
+          GoogleSignInAccountResult(
+            uid = uid,
+            email = email,
+            displayName = displayName,
+            photoUrl = photoUrl,
+            isFirebaseAuthenticated = fbUser != null,
+          )
+        )
+      } else {
+        Result.failure(IllegalStateException("Unexpected Google credential type"))
+      }
+    } catch (e: GetCredentialCancellationException) {
+      Log.w(TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
+      Result.failure(e)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "Google Sign-In failed", e)
+      Result.failure(e)
+    }
+  }
+
   fun signOut(
     scope: CoroutineScope,
     context: Context? = null,
@@ -247,6 +312,13 @@ object GoogleAuthHelper {
   ) {
     scope.launch {
       withContext(NonCancellable) {
+        if (context != null) {
+          try {
+            CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
+          } catch (e: Exception) {
+            Log.w(TAG, "Failed to clear credential state: ${e.message}")
+          }
+        }
         try {
           if (context != null) {
             safeAuth(context)?.signOut()

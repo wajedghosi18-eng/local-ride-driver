@@ -65,14 +65,11 @@ import com.example.call.VoiceCallStatus
 import com.example.data.DriverPrefs
 import com.example.data.DriverRepository
 import com.example.localization.stringsFor
+import com.example.model.AppLanguage
 import com.example.model.UiState
-import com.example.ui.components.DriverAssistantVoiceSystem
-import com.example.ui.components.DriverWalkthroughCatalog
 import com.example.ui.components.FloatingVoiceCallOverlay
 import com.example.ui.components.HiddenWebRtcAudioBridge
-import com.example.ui.components.SpotlightRegistry
 import com.example.ui.components.UpdatePopupDialog
-import com.example.ui.components.rememberDriverTtsSpeaker
 import com.example.ui.screens.HomeTab
 import com.example.ui.screens.MyRidesTab
 import com.example.ui.screens.OnboardingScreen
@@ -133,16 +130,52 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun LocalRideDriverApp() {
   val context = LocalContext.current
-  val scope = rememberCoroutineScope()
   val prefs = remember(context) { DriverPrefs(context) }
   val firebaseAuth = remember(context) { GoogleAuthHelper.safeAuth(context) }
+  val initialFirebaseUser = remember(context) { GoogleAuthHelper.safeCurrentUser(context) }
+
+  var isCheckingAutoLogin by remember {
+    mutableStateOf(
+      initialFirebaseUser != null && !prefs.isRegistrationCompleted() && !prefs.isLoggedIn()
+    )
+  }
   var activeDriverId by remember {
     mutableStateOf(
-      GoogleAuthHelper.safeCurrentUser(context)?.uid
-        ?: if (prefs.isOnboardingComplete()) prefs.getSavedUserId() else null
+      if (prefs.isRegistrationCompleted() || prefs.isLoggedIn()) {
+        initialFirebaseUser?.uid ?: prefs.getSavedUserId()
+      } else {
+        null
+      }
     )
   }
   var forceOnboarding by remember { mutableStateOf(false) }
+
+  // If Firebase session already exists on launch (e.g., reinstall / prefs reset),
+  // verify Firestore toto_drivers profile and auto-enter Driver Home Screen when complete.
+  LaunchedEffect(initialFirebaseUser?.uid) {
+    val fbUser = initialFirebaseUser ?: return@LaunchedEffect
+    if (!prefs.isRegistrationCompleted() && !prefs.isLoggedIn()) {
+      isCheckingAutoLogin = true
+      val repo = DriverRepository.createSafe(context, fbUser.uid)
+      val lookup = repo.findDriverProfileByEmailOrUid(fbUser.uid, fbUser.email.orEmpty())
+      val existing = lookup.getOrNull()
+      if (existing != null && existing.isCompletedProfile()) {
+        val resolvedUid = existing.userId.ifBlank { existing.uid }.ifBlank { fbUser.uid }
+        prefs.saveSignedInSession(
+          uid = resolvedUid,
+          email = existing.email.ifBlank { fbUser.email.orEmpty() },
+          displayName = existing.fullName.ifBlank { fbUser.displayName.orEmpty() },
+          photoUrl = existing.photoUrl,
+          isLoggedIn = true,
+        )
+        prefs.saveLanguage(AppLanguage.fromCode(existing.language))
+        prefs.setRegistrationCompleted(true)
+        prefs.setLoggedIn(true)
+        activeDriverId = resolvedUid
+      }
+      isCheckingAutoLogin = false
+    }
+  }
 
   DisposableEffect(firebaseAuth) {
     val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -152,7 +185,7 @@ fun LocalRideDriverApp() {
         e.printStackTrace()
         null
       }
-      if (!fbUid.isNullOrBlank()) {
+      if (!fbUid.isNullOrBlank() && (prefs.isRegistrationCompleted() || prefs.isLoggedIn())) {
         activeDriverId = fbUid
       }
     }
@@ -170,8 +203,20 @@ fun LocalRideDriverApp() {
     }
   }
 
+  if (isCheckingAutoLogin) {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+      Box(contentAlignment = Alignment.Center) {
+        CircularProgressIndicator()
+      }
+    }
+    return
+  }
+
   val driverId = activeDriverId
-  if (driverId.isNullOrBlank() || forceOnboarding) {
+  val showHomeScreen = !driverId.isNullOrBlank() && !forceOnboarding &&
+    (prefs.isRegistrationCompleted() || prefs.isLoggedIn())
+
+  if (!showHomeScreen) {
     val onboardingViewModel: OnboardingViewModel = viewModel(
       key = driverId ?: "guest",
       factory = viewModelFactory {
@@ -197,9 +242,13 @@ fun LocalRideDriverApp() {
   } else {
     key(driverId) {
       AuthenticatedDriverRoot(
-        currentUserId = driverId,
+        currentUserId = driverId!!,
         prefs = prefs,
-        onRequireRegistration = { forceOnboarding = true },
+        onRequireRegistration = {
+          prefs.setRegistrationCompleted(false)
+          prefs.setLoggedIn(false)
+          forceOnboarding = true
+        },
         onSignedOut = {
           prefs.clearSession()
           forceOnboarding = false
@@ -296,248 +345,200 @@ private fun AuthenticatedDriverRoot(
     }
     is UiState.Success -> {
       val driver = profileUi.data
-      if (driver == null) {
-        LaunchedEffect(Unit) {
+      if (driver == null || !driver.isCompletedProfile()) {
+        LaunchedEffect(driver) {
           prefs.setOnboardingComplete(false)
           onRequireRegistration()
         }
       } else {
         var selectedTab by remember { mutableIntStateOf(0) }
-        val spotlightRegistry = remember { SpotlightRegistry() }
-        val ttsSpeaker = rememberDriverTtsSpeaker()
-
-        LaunchedEffect(selectedTab) {
-          if (selectedTab != 0) {
-            ttsSpeaker.stop()
-          }
-        }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
           val useRail = maxWidth >= 600.dp
 
           Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-              if (!useRail) {
-                NavigationBar {
-                  NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = {
-                      Icon(
-                        if (selectedTab == 0) Icons.Filled.Home else Icons.Outlined.Home,
-                        contentDescription = strings.navHome,
-                      )
-                    },
-                    label = { Text(strings.navHome) },
-                    modifier = Modifier.testTag("nav_home_tab"),
-                  )
-                  NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = {
-                      Icon(
-                        if (selectedTab == 1) Icons.Filled.DirectionsCar else Icons.Outlined.DirectionsCar,
-                        contentDescription = strings.navMyRides,
-                      )
-                    },
-                    label = { Text(strings.navMyRides) },
-                    modifier = Modifier.testTag("nav_my_rides_tab"),
-                  )
-                  NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = {
-                      Icon(
-                        if (selectedTab == 2) Icons.Filled.Person else Icons.Outlined.Person,
-                        contentDescription = strings.navProfile,
-                      )
-                    },
-                    label = { Text(strings.navProfile) },
-                    modifier = Modifier.testTag("nav_profile_tab"),
-                  )
+              contentWindowInsets = WindowInsets.safeDrawing,
+              snackbarHost = { SnackbarHost(snackbarHostState) },
+              bottomBar = {
+                if (!useRail) {
+                  NavigationBar {
+                    NavigationBarItem(
+                      selected = selectedTab == 0,
+                      onClick = { selectedTab = 0 },
+                      icon = {
+                        Icon(
+                          if (selectedTab == 0) Icons.Filled.Home else Icons.Outlined.Home,
+                          contentDescription = strings.navHome,
+                        )
+                      },
+                      label = { Text(strings.navHome) },
+                      modifier = Modifier.testTag("nav_home_tab"),
+                    )
+                    NavigationBarItem(
+                      selected = selectedTab == 1,
+                      onClick = { selectedTab = 1 },
+                      icon = {
+                        Icon(
+                          if (selectedTab == 1) Icons.Filled.DirectionsCar else Icons.Outlined.DirectionsCar,
+                          contentDescription = strings.navMyRides,
+                        )
+                      },
+                      label = { Text(strings.navMyRides) },
+                      modifier = Modifier.testTag("nav_my_rides_tab"),
+                    )
+                    NavigationBarItem(
+                      selected = selectedTab == 2,
+                      onClick = { selectedTab = 2 },
+                      icon = {
+                        Icon(
+                          if (selectedTab == 2) Icons.Filled.Person else Icons.Outlined.Person,
+                          contentDescription = strings.navProfile,
+                        )
+                      },
+                      label = { Text(strings.navProfile) },
+                      modifier = Modifier.testTag("nav_profile_tab"),
+                    )
+                  }
                 }
-              }
-            },
-          ) { innerPadding ->
-            Row(
-              modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            ) {
-              if (useRail) {
-                NavigationRail {
-                  NavigationRailItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = {
-                      Icon(
-                        if (selectedTab == 0) Icons.Filled.Home else Icons.Outlined.Home,
-                        contentDescription = strings.navHome,
-                      )
-                    },
-                    label = { Text(strings.navHome) },
-                  )
-                  NavigationRailItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = {
-                      Icon(
-                        if (selectedTab == 1) Icons.Filled.DirectionsCar else Icons.Outlined.DirectionsCar,
-                        contentDescription = strings.navMyRides,
-                      )
-                    },
-                    label = { Text(strings.navMyRides) },
-                  )
-                  NavigationRailItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = {
-                      Icon(
-                        if (selectedTab == 2) Icons.Filled.Person else Icons.Outlined.Person,
-                        contentDescription = strings.navProfile,
-                      )
-                    },
-                    label = { Text(strings.navProfile) },
-                  )
-                }
-              }
-
-              Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.TopCenter,
+              },
+            ) { innerPadding ->
+              Row(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .padding(innerPadding),
               ) {
-                when (selectedTab) {
-                  0 -> HomeTab(
-                    driver = driver,
-                    language = language,
-                    strings = strings,
-                    pendingRidesState = pendingRidesState,
-                    myRidesState = myRidesState,
-                    liveActiveRide = liveActiveRide,
-                    activeRideMessages = activeRideMessages,
-                    rideTranslations = rideTranslations,
-                    isVoiceCallActive = voiceCallState.status != VoiceCallStatus.IDLE,
-                    isBusy = isBusy,
-                    onToggleOnline = { online, lat, lng ->
-                      viewModel.toggleOnline(online, lat, lng)
-                    },
-                    onAcceptRide = { ride ->
-                      viewModel.acceptRide(ride, driver)
-                    },
-                    onStartRideWithOtp = { ride ->
-                      viewModel.startRideWithOtp(ride)
-                    },
-                    onRejectRide = { ride ->
-                      viewModel.rejectRide(ride)
-                    },
-                    onCompleteRide = { ride ->
-                      viewModel.updateRideStatus(ride, "completed")
-                    },
-                    onCallPassenger = { ride, displayPassengerName ->
-                      viewModel.startVoiceCall(ride, driver, displayPassengerName)
-                    },
-                    onSendVoiceMessage = { ride, voiceBase64, durationSec ->
-                      viewModel.sendRideVoiceMessage(ride, driver, voiceBase64, durationSec)
-                    },
-                    spotlightRegistry = spotlightRegistry,
-                  )
-                  1 -> MyRidesTab(
-                    myRidesState = myRidesState,
-                    strings = strings,
-                    isBusy = isBusy,
-                    onCompleteRide = { ride ->
-                      viewModel.updateRideStatus(ride, "completed")
-                    },
-                    onCancelRide = { ride ->
-                      viewModel.updateRideStatus(ride, "cancelled")
-                    },
-                  )
-                  2 -> ProfileTab(
-                    driver = driver,
-                    language = language,
-                    strings = strings,
-                    isBusy = isBusy,
-                    onLanguageChange = { viewModel.changeLanguage(it) },
-                    onSaveProfile = { updates, onDone ->
-                      viewModel.saveEditedProfile(updates, onDone)
-                    },
-                    onSignOut = {
-                      GoogleAuthHelper.signOut(scope, context = context) {
-                        onSignedOut()
-                      }
-                    },
-                    onDeleteProfile = {
-                      viewModel.deleteProfile {
+                if (useRail) {
+                  NavigationRail {
+                    NavigationRailItem(
+                      selected = selectedTab == 0,
+                      onClick = { selectedTab = 0 },
+                      icon = {
+                        Icon(
+                          if (selectedTab == 0) Icons.Filled.Home else Icons.Outlined.Home,
+                          contentDescription = strings.navHome,
+                        )
+                      },
+                      label = { Text(strings.navHome) },
+                    )
+                    NavigationRailItem(
+                      selected = selectedTab == 1,
+                      onClick = { selectedTab = 1 },
+                      icon = {
+                        Icon(
+                          if (selectedTab == 1) Icons.Filled.DirectionsCar else Icons.Outlined.DirectionsCar,
+                          contentDescription = strings.navMyRides,
+                        )
+                      },
+                      label = { Text(strings.navMyRides) },
+                    )
+                    NavigationRailItem(
+                      selected = selectedTab == 2,
+                      onClick = { selectedTab = 2 },
+                      icon = {
+                        Icon(
+                          if (selectedTab == 2) Icons.Filled.Person else Icons.Outlined.Person,
+                          contentDescription = strings.navProfile,
+                        )
+                      },
+                      label = { Text(strings.navProfile) },
+                    )
+                  }
+                }
+
+                Box(
+                  modifier = Modifier.fillMaxSize(),
+                  contentAlignment = Alignment.TopCenter,
+                ) {
+                  when (selectedTab) {
+                    0 -> HomeTab(
+                      driver = driver,
+                      language = language,
+                      strings = strings,
+                      pendingRidesState = pendingRidesState,
+                      myRidesState = myRidesState,
+                      liveActiveRide = liveActiveRide,
+                      activeRideMessages = activeRideMessages,
+                      rideTranslations = rideTranslations,
+                      isVoiceCallActive = voiceCallState.status != VoiceCallStatus.IDLE,
+                      isBusy = isBusy,
+                      onToggleOnline = { online, lat, lng ->
+                        viewModel.toggleOnline(online, lat, lng)
+                      },
+                      onAcceptRide = { ride ->
+                        viewModel.acceptRide(ride, driver)
+                      },
+                      onStartRideWithOtp = { ride ->
+                        viewModel.startRideWithOtp(ride)
+                      },
+                      onRejectRide = { ride ->
+                        viewModel.rejectRide(ride)
+                      },
+                      onCompleteRide = { ride ->
+                        viewModel.updateRideStatus(ride, "completed")
+                      },
+                      onCallPassenger = { ride, displayPassengerName ->
+                        viewModel.startVoiceCall(ride, driver, displayPassengerName)
+                      },
+                      onSendVoiceMessage = { ride, voiceBase64, durationSec ->
+                        viewModel.sendRideVoiceMessage(ride, driver, voiceBase64, durationSec)
+                      },
+                    )
+                    1 -> MyRidesTab(
+                      myRidesState = myRidesState,
+                      strings = strings,
+                      isBusy = isBusy,
+                      onCompleteRide = { ride ->
+                        viewModel.updateRideStatus(ride, "completed")
+                      },
+                      onCancelRide = { ride ->
+                        viewModel.updateRideStatus(ride, "cancelled")
+                      },
+                    )
+                    2 -> ProfileTab(
+                      driver = driver,
+                      language = language,
+                      strings = strings,
+                      isBusy = isBusy,
+                      onLanguageChange = { viewModel.changeLanguage(it) },
+                      onSaveProfile = { updates, onDone ->
+                        viewModel.saveEditedProfile(updates, onDone)
+                      },
+                      onSignOut = {
                         GoogleAuthHelper.signOut(scope, context = context) {
                           onSignedOut()
                         }
-                      }
-                    },
-                  )
+                      },
+                      onDeleteProfile = {
+                        viewModel.deleteProfile {
+                          GoogleAuthHelper.signOut(scope, context = context) {
+                            onSignedOut()
+                          }
+                        }
+                      },
+                    )
+                  }
                 }
               }
             }
-          }
 
-          if (liveActiveRide != null || voiceCallState.status != VoiceCallStatus.IDLE) {
-            HiddenWebRtcAudioBridge(
-              createWebView = { ctx -> viewModel.createVoiceCallWebView(ctx) },
-              onDisposeWebView = { wv -> viewModel.detachVoiceCallWebView(wv) },
-              modifier = Modifier.align(Alignment.TopStart),
+            if (liveActiveRide != null || voiceCallState.status != VoiceCallStatus.IDLE) {
+              HiddenWebRtcAudioBridge(
+                createWebView = { ctx -> viewModel.createVoiceCallWebView(ctx) },
+                onDisposeWebView = { wv -> viewModel.detachVoiceCallWebView(wv) },
+                modifier = Modifier.align(Alignment.TopStart),
+              )
+            }
+
+            FloatingVoiceCallOverlay(
+              callState = voiceCallState,
+              strings = strings,
+              onToggleMute = { viewModel.toggleVoiceCallMute() },
+              onToggleSpeaker = { viewModel.toggleVoiceCallSpeaker() },
+              onAnswerCall = { viewModel.answerVoiceCall() },
+              onEndCall = { viewModel.endVoiceCall() },
+              modifier = Modifier.align(Alignment.TopCenter),
             )
-          }
-
-          FloatingVoiceCallOverlay(
-            callState = voiceCallState,
-            strings = strings,
-            onToggleMute = { viewModel.toggleVoiceCallMute() },
-            onToggleSpeaker = { viewModel.toggleVoiceCallSpeaker() },
-            onAnswerCall = { viewModel.answerVoiceCall() },
-            onEndCall = { viewModel.endVoiceCall() },
-            modifier = Modifier.align(Alignment.TopCenter),
-          )
-
-          if (selectedTab == 0) {
-            val activeStatuses = remember {
-              setOf("accepted", "arrived", "started", "ongoing", "in_progress")
-            }
-            val fallbackHomeRide = (myRidesState as? UiState.Success)?.data
-              ?.firstOrNull { it.status.trim().lowercase() in activeStatuses }
-            val currentLiveRide = liveActiveRide
-            val activeHomeRide = if (currentLiveRide != null &&
-              currentLiveRide.status.trim().lowercase() in activeStatuses
-            ) {
-              currentLiveRide
-            } else {
-              fallbackHomeRide
-            }
-            val isTripInProgress =
-              activeHomeRide?.status?.trim()?.lowercase() in setOf("in_progress", "started", "ongoing")
-            val assistantSteps = if (activeHomeRide != null) {
-              DriverWalkthroughCatalog.activeRideSteps(isTripInProgress)
-            } else {
-              DriverWalkthroughCatalog.homeDutySteps()
-            }
-            val screenKey = when {
-              activeHomeRide != null && isTripInProgress -> "active_ride_drop"
-              activeHomeRide != null -> "active_ride_pickup"
-              else -> "home_duty"
-            }
-            val autoPlayKey = if (activeHomeRide != null) "active_ride" else "home_duty"
-
-            DriverAssistantVoiceSystem(
-              screenKey = screenKey,
-              autoPlayKey = autoPlayKey,
-              language = language,
-              steps = assistantSteps,
-              spotlightRegistry = spotlightRegistry,
-              prefs = prefs,
-              ttsSpeaker = ttsSpeaker,
-            )
-          }
           }
         }
 

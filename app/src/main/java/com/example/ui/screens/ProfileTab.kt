@@ -112,7 +112,7 @@ fun ProfileTab(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         DriverAvatar(
-          base64Photo = driver.passportPhotoBase64,
+          base64Photo = driver.resolvedPassportPhoto(),
           contentDescription = driver.fullName,
           size = 72.dp,
         )
@@ -160,8 +160,14 @@ fun ProfileTab(
       ) {
         ProfileInfoRow(strings.vehicleTypeLabel, strings.vehicleName(VehicleType.fromId(driver.vehicleType)))
         ProfileInfoRow(strings.districtLabel, driver.district)
+        if (driver.locality.isNotBlank()) {
+          ProfileInfoRow(strings.localityFieldLabel, driver.locality)
+        }
         ProfileInfoRow(strings.villageLabel, driver.village)
-        ProfileInfoRow(strings.mobileLabel, driver.mobileNumber)
+        if (driver.pinCode.isNotBlank()) {
+          ProfileInfoRow(strings.pinCodeFieldLabel, driver.pinCode)
+        }
+        ProfileInfoRow(strings.mobileLabel, driver.resolvedMobile())
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -176,11 +182,14 @@ fun ProfileTab(
             TotoColorDot(hex = driver.totoColorHex, size = 14.dp)
             Spacer(Modifier.width(6.dp))
             Text(
-              text = strings.localizedColor(driver.totoColor, language),
+              text = strings.localizedColor(driver.resolvedVehicleColor(), language),
               style = MaterialTheme.typography.bodyLarge,
               fontWeight = FontWeight.SemiBold,
             )
           }
+        }
+        if (driver.aadhaarNumber.isNotBlank()) {
+          ProfileInfoRow(strings.enterAadhaarNumberLabel, driver.aadhaarNumber)
         }
         if (driver.vehicleNumber.isNotBlank()) {
           ProfileInfoRow(strings.vehicleNumberLabel, driver.vehicleNumber)
@@ -192,7 +201,9 @@ fun ProfileTab(
     }
 
     // Aadhaar Documents Preview (if uploaded)
-    if (driver.aadhaarFrontBase64.isNotBlank() || driver.aadhaarBackBase64.isNotBlank()) {
+    val aadhaarFront = driver.aadhaarFrontBase64.ifBlank { driver.aadhaarFrontUrl }
+    val aadhaarBack = driver.aadhaarBackBase64.ifBlank { driver.aadhaarBackUrl }
+    if (aadhaarFront.isNotBlank() || aadhaarBack.isNotBlank()) {
       Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -209,9 +220,9 @@ fun ProfileTab(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            if (driver.aadhaarFrontBase64.isNotBlank()) {
+            if (aadhaarFront.isNotBlank()) {
               Base64DocumentImage(
-                base64 = driver.aadhaarFrontBase64,
+                base64 = aadhaarFront,
                 contentDescription = strings.uploadAadhaarFront,
                 modifier = Modifier
                   .weight(1f)
@@ -219,9 +230,9 @@ fun ProfileTab(
                   .clip(RoundedCornerShape(12.dp)),
               )
             }
-            if (driver.aadhaarBackBase64.isNotBlank()) {
+            if (aadhaarBack.isNotBlank()) {
               Base64DocumentImage(
-                base64 = driver.aadhaarBackBase64,
+                base64 = aadhaarBack,
                 contentDescription = strings.uploadAadhaarBack,
                 modifier = Modifier
                   .weight(1f)

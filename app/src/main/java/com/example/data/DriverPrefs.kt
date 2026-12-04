@@ -22,10 +22,30 @@ class DriverPrefs(context: Context) {
       .apply()
   }
 
-  fun isOnboardingComplete(): Boolean = prefs.getBoolean(KEY_ONBOARDING_COMPLETE, false)
+  fun isOnboardingComplete(): Boolean =
+    prefs.getBoolean(KEY_ONBOARDING_COMPLETE, false) ||
+      prefs.getBoolean(KEY_REGISTRATION_COMPLETED, false)
 
   fun setOnboardingComplete(complete: Boolean) {
-    prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETE, complete).apply()
+    prefs.edit()
+      .putBoolean(KEY_ONBOARDING_COMPLETE, complete)
+      .putBoolean(KEY_REGISTRATION_COMPLETED, complete)
+      .apply()
+  }
+
+  fun isLoggedIn(): Boolean = prefs.getBoolean(KEY_IS_LOGGED_IN, false)
+
+  fun setLoggedIn(loggedIn: Boolean) {
+    prefs.edit().putBoolean(KEY_IS_LOGGED_IN, loggedIn).apply()
+  }
+
+  fun isRegistrationCompleted(): Boolean = prefs.getBoolean(KEY_REGISTRATION_COMPLETED, false)
+
+  fun setRegistrationCompleted(completed: Boolean) {
+    prefs.edit()
+      .putBoolean(KEY_REGISTRATION_COMPLETED, completed)
+      .putBoolean(KEY_ONBOARDING_COMPLETE, completed)
+      .apply()
   }
 
   fun shouldShowUpdatePopup(
@@ -54,12 +74,14 @@ class DriverPrefs(context: Context) {
     email: String,
     displayName: String,
     photoUrl: String = "",
+    isLoggedIn: Boolean = false,
   ) {
     prefs.edit()
       .putString(KEY_SIGNED_IN_UID, uid)
       .putString(KEY_SIGNED_IN_EMAIL, email)
       .putString(KEY_SIGNED_IN_NAME, displayName)
       .putString(KEY_SIGNED_IN_PHOTO_URL, photoUrl)
+      .putBoolean(KEY_IS_LOGGED_IN, isLoggedIn)
       .apply()
   }
 
@@ -78,6 +100,8 @@ class DriverPrefs(context: Context) {
       .remove(KEY_SIGNED_IN_NAME)
       .remove(KEY_SIGNED_IN_PHOTO_URL)
       .remove(KEY_ONBOARDING_COMPLETE)
+      .remove(KEY_REGISTRATION_COMPLETED)
+      .remove(KEY_IS_LOGGED_IN)
       .apply()
   }
 
@@ -93,6 +117,7 @@ class DriverPrefs(context: Context) {
   fun clearAllOnboarding() {
     prefs.edit()
       .remove(KEY_ONBOARDING_COMPLETE)
+      .remove(KEY_REGISTRATION_COMPLETED)
       .apply()
   }
 
@@ -101,6 +126,8 @@ class DriverPrefs(context: Context) {
     const val KEY_LANGUAGE = "selected_language"
     const val KEY_LANGUAGE_SELECTED = "has_selected_language"
     const val KEY_ONBOARDING_COMPLETE = "onboarding_complete"
+    const val KEY_REGISTRATION_COMPLETED = "registration_completed"
+    const val KEY_IS_LOGGED_IN = "is_logged_in"
     const val KEY_SIGNED_IN_UID = "signed_in_uid"
     const val KEY_SIGNED_IN_EMAIL = "signed_in_email"
     const val KEY_SIGNED_IN_NAME = "signed_in_name"

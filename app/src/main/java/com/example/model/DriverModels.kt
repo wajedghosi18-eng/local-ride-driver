@@ -39,8 +39,8 @@ data class TotoColorOption(
 object DriverCatalog {
   val westBengalDistricts: List<String> = listOf(
     "Paschim Medinipur",
-    "Jhargram",
     "Purba Medinipur",
+    "Jhargram",
     "Bankura",
     "Purulia",
     "Howrah",
@@ -51,6 +51,7 @@ object DriverCatalog {
     "Nadia",
     "Murshidabad",
     "Birbhum",
+    "Bardhaman",
     "Paschim Bardhaman",
     "Purba Bardhaman",
     "Malda",
@@ -82,13 +83,21 @@ object DriverCatalog {
 
   val totoColors: List<TotoColorOption> = listOf(
     TotoColorOption("Yellow", "Yellow", "#FBC02D"),
-    TotoColorOption("Blue", "Blue", "#1E88E5"),
     TotoColorOption("Green", "Green", "#2E7D32"),
+    TotoColorOption("Blue", "Blue", "#1E88E5"),
     TotoColorOption("Red", "Red", "#D32F2F"),
     TotoColorOption("White", "White", "#F5F5F5"),
     TotoColorOption("Silver/Grey", "Silver/Grey", "#90A4AE"),
     TotoColorOption("Black & Yellow", "Black & Yellow", "#212121", "#FBC02D"),
   )
+
+  fun hexForColorName(colorName: String): String {
+    val clean = colorName.trim()
+    return totoColors.firstOrNull {
+      it.displayName.equals(clean, ignoreCase = true) ||
+        it.id.equals(clean, ignoreCase = true)
+    }?.primaryHex ?: "#FBC02D"
+  }
 }
 
 @Keep
@@ -96,15 +105,20 @@ object DriverCatalog {
 data class TotoDriver(
   @DocumentId val id: String = "",
   val userId: String = "",
+  val uid: String = "",
   val email: String = "",
-  val language: String = "bn",
-  val vehicleType: String = "toto",
+  val language: String = "en",
+  val vehicleType: String = "Toto",
   val totoType: String = "",
   val district: String = "Paschim Medinipur",
+  val locality: String = "",
   val village: String = "",
+  val pinCode: String = "",
   val fullName: String = "",
   val mobileNumber: String = "",
+  val mobile: String = "",
   val totoColor: String = "Yellow",
+  val vehicleColor: String = "",
   val totoColorHex: String = "#FBC02D",
   val vehicleNumber: String = "",
   val emergencyContact: String = "",
@@ -112,8 +126,12 @@ data class TotoDriver(
   val profilePhoto: String = "",
   val avatarUrl: String = "",
   val passportPhotoBase64: String = "",
+  val passportPhotoUrl: String = "",
+  val aadhaarNumber: String = "",
   val aadhaarFrontBase64: String = "",
+  val aadhaarFrontUrl: String = "",
   val aadhaarBackBase64: String = "",
+  val aadhaarBackUrl: String = "",
   val status: String = "pending_or_active",
   @get:PropertyName("isOnline")
   @PropertyName("isOnline")
@@ -122,32 +140,61 @@ data class TotoDriver(
   val lng: Double = 87.3199,
   val termsAccepted: Boolean = false,
   val termsAcceptedAt: Timestamp? = null,
+  val registrationCompleted: Boolean = false,
   val createdAt: Timestamp? = null,
   val updatedAt: Timestamp? = null,
 ) {
-  fun toCreateMap(uid: String): Map<String, Any> {
+  fun resolvedPassportPhoto(): String =
+    passportPhotoBase64.ifBlank { passportPhotoUrl }.ifBlank { photoUrl }
+
+  fun resolvedMobile(): String = mobileNumber.ifBlank { mobile }
+
+  fun resolvedVehicleColor(): String = vehicleColor.ifBlank { totoColor }
+
+  fun isCompletedProfile(): Boolean =
+    registrationCompleted ||
+      aadhaarNumber.isNotBlank() ||
+      (fullName.isNotBlank() && (termsAccepted || passportPhotoBase64.isNotBlank() || passportPhotoUrl.isNotBlank() || aadhaarFrontBase64.isNotBlank() || aadhaarFrontUrl.isNotBlank()))
+
+  fun toCreateMap(resolvedUid: String): Map<String, Any> {
+    val effectiveColor = vehicleColor.ifBlank { totoColor }.ifBlank { "Yellow" }
+    val effectiveHex = totoColorHex.ifBlank { DriverCatalog.hexForColorName(effectiveColor) }
+    val effectiveMobile = mobile.ifBlank { mobileNumber }.trim()
+    val effectivePassport = passportPhotoUrl.ifBlank { passportPhotoBase64 }.takeIf { it.isNotBlank() }
+    val effectiveAadhaarFront = aadhaarFrontUrl.ifBlank { aadhaarFrontBase64 }.takeIf { it.isNotBlank() }
+    val effectiveAadhaarBack = aadhaarBackUrl.ifBlank { aadhaarBackBase64 }.takeIf { it.isNotBlank() }
     val map = mutableMapOf<String, Any?>(
-      "userId" to uid,
+      "userId" to resolvedUid,
+      "uid" to resolvedUid,
       "email" to email,
       "language" to language,
       "vehicleType" to vehicleType,
       "district" to district,
+      "locality" to locality.takeIf { it.isNotBlank() },
       "village" to village,
+      "pinCode" to pinCode.takeIf { it.isNotBlank() },
       "fullName" to fullName,
-      "mobileNumber" to mobileNumber,
-      "totoColor" to totoColor,
-      "totoColorHex" to totoColorHex,
+      "mobileNumber" to effectiveMobile,
+      "mobile" to effectiveMobile,
+      "totoColor" to effectiveColor,
+      "vehicleColor" to effectiveColor,
+      "totoColorHex" to effectiveHex,
       "vehicleNumber" to vehicleNumber.takeIf { it.isNotBlank() },
       "emergencyContact" to emergencyContact.takeIf { it.isNotBlank() },
-      "passportPhotoBase64" to passportPhotoBase64.takeIf { it.isNotBlank() },
-      "aadhaarFrontBase64" to aadhaarFrontBase64.takeIf { it.isNotBlank() },
-      "aadhaarBackBase64" to aadhaarBackBase64.takeIf { it.isNotBlank() },
+      "aadhaarNumber" to aadhaarNumber.takeIf { it.isNotBlank() },
+      "passportPhotoBase64" to effectivePassport,
+      "passportPhotoUrl" to effectivePassport,
+      "aadhaarFrontBase64" to effectiveAadhaarFront,
+      "aadhaarFrontUrl" to effectiveAadhaarFront,
+      "aadhaarBackBase64" to effectiveAadhaarBack,
+      "aadhaarBackUrl" to effectiveAadhaarBack,
       "status" to status,
       "isOnline" to online,
       "lat" to lat,
       "lng" to lng,
       "termsAccepted" to termsAccepted,
       "termsAcceptedAt" to if (termsAccepted) FieldValue.serverTimestamp() else null,
+      "registrationCompleted" to registrationCompleted,
       "createdAt" to FieldValue.serverTimestamp(),
       "updatedAt" to FieldValue.serverTimestamp(),
     )

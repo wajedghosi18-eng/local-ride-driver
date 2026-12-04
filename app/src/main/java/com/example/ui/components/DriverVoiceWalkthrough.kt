@@ -20,6 +20,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +54,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -72,6 +74,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -314,19 +317,55 @@ fun BoxScope.DriverAssistantVoiceSystem(
     }
   }
 
-  // Always-Accessible Floating Purple Speaker Tab pinned to the right edge
-  AnimatedVisibility(
-    visible = !isOverlayVisible,
-    enter = fadeIn() + scaleIn(initialScale = 0.85f),
-    exit = fadeOut() + scaleOut(targetScale = 0.85f),
-    modifier = modifier
-      .align(Alignment.CenterEnd)
-      .padding(top = 56.dp),
-  ) {
-    FloatingPurpleSpeakerTab(
-      language = language,
-      onClick = { startFromBeginning() },
-    )
+  // Always-Accessible Draggable Floating Purple Speaker Tab
+  BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val density = LocalDensity.current
+    val maxWidthPx = with(density) { maxWidth.toPx() }
+    val maxHeightPx = with(density) { maxHeight.toPx() }
+    val defaultX = with(density) { (maxWidth - 78.dp).toPx() }.coerceAtLeast(0f)
+    val defaultY = with(density) { (maxHeight * 0.48f).toPx() }.coerceAtLeast(0f)
+
+    var hasCustomDrag by remember { mutableStateOf(false) }
+    var dragOffsetX by remember { mutableFloatStateOf(defaultX) }
+    var dragOffsetY by remember { mutableFloatStateOf(defaultY) }
+
+    val effectiveX = if (hasCustomDrag) {
+      dragOffsetX.coerceIn(with(density) { 8.dp.toPx() }, (maxWidthPx - with(density) { 74.dp.toPx() }).coerceAtLeast(8f))
+    } else {
+      defaultX
+    }
+    val effectiveY = if (hasCustomDrag) {
+      dragOffsetY.coerceIn(with(density) { 64.dp.toPx() }, (maxHeightPx - with(density) { 96.dp.toPx() }).coerceAtLeast(64f))
+    } else {
+      defaultY
+    }
+
+    AnimatedVisibility(
+      visible = !isOverlayVisible,
+      enter = fadeIn() + scaleIn(initialScale = 0.85f),
+      exit = fadeOut() + scaleOut(targetScale = 0.85f),
+      modifier = modifier
+        .offset { IntOffset(effectiveX.roundToInt(), effectiveY.roundToInt()) }
+        .pointerInput(maxWidthPx, maxHeightPx) {
+          detectDragGestures { change, dragAmount ->
+            change.consume()
+            if (!hasCustomDrag) {
+              dragOffsetX = defaultX
+              dragOffsetY = defaultY
+              hasCustomDrag = true
+            }
+            dragOffsetX = (dragOffsetX + dragAmount.x)
+              .coerceIn(12f, (maxWidthPx - 140f).coerceAtLeast(12f))
+            dragOffsetY = (dragOffsetY + dragAmount.y)
+              .coerceIn(80f, (maxHeightPx - 180f).coerceAtLeast(80f))
+          }
+        },
+    ) {
+      FloatingPurpleSpeakerTab(
+        language = language,
+        onClick = { startFromBeginning() },
+      )
+    }
   }
 
   // Dark Spotlight Walkthrough Overlay with 1-by-1 tap progression & top-right close pill
@@ -508,8 +547,8 @@ fun BoxScope.DriverAssistantVoiceSystem(
 
       Surface(
         shape = RoundedCornerShape(22.dp),
-        color = Color.White,
-        border = BorderStroke(2.dp, AssistantIndigo.copy(alpha = 0.7f)),
+        color = Color(0xFF1E1B4B).copy(alpha = 0.96f),
+        border = BorderStroke(2.dp, AssistantViolet.copy(alpha = 0.85f)),
         shadowElevation = 14.dp,
         modifier = cardModifier
           .widthIn(max = 520.dp)
@@ -533,7 +572,7 @@ fun BoxScope.DriverAssistantVoiceSystem(
             ) {
               Box(
                 modifier = Modifier
-                  .size(36.dp)
+                  .size(38.dp)
                   .clip(CircleShape)
                   .background(
                     Brush.linearGradient(
@@ -546,37 +585,37 @@ fun BoxScope.DriverAssistantVoiceSystem(
                   imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                   contentDescription = null,
                   tint = Color.White,
-                  modifier = Modifier.size(19.dp),
+                  modifier = Modifier.size(20.dp),
                 )
               }
 
-              // Animated Sound-Wave Icon (|||||)
+              // Glowing Purple-Blue Animated Sound-Wave Icon (|||||)
               AssistantSoundWaveBars(
                 isAnimating = true,
-                accentColor = AssistantIndigo,
-                secondaryColor = AssistantViolet,
+                accentColor = Color(0xFF818CF8),
+                secondaryColor = Color(0xFFC4B5FD),
               )
             }
 
             Surface(
               shape = RoundedCornerShape(999.dp),
-              color = AssistantIndigo.copy(alpha = 0.12f),
+              color = Color.White.copy(alpha = 0.16f),
             ) {
               Text(
                 text = "${safeIndex + 1} / ${steps.size}",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.ExtraBold,
-                color = AssistantIndigo,
+                color = Color.White,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
               )
             }
           }
 
           Text(
-            text = guidanceText,
+            text = activeStep.textHi,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = RapidoJetBlack,
+            color = Color.White,
             modifier = Modifier.testTag("walkthrough_guidance_text"),
           )
 
@@ -589,7 +628,7 @@ fun BoxScope.DriverAssistantVoiceSystem(
               text = tapNextHint,
               style = MaterialTheme.typography.labelMedium,
               fontWeight = FontWeight.SemiBold,
-              color = AssistantViolet,
+              color = Color(0xFFC4B5FD),
             )
 
             // Quick Replay Step Button (always speaks in Hindi)
@@ -599,7 +638,7 @@ fun BoxScope.DriverAssistantVoiceSystem(
                 ttsSpeaker.speak(activeStep.textHi)
               },
               shape = RoundedCornerShape(999.dp),
-              color = AssistantIndigo.copy(alpha = 0.1f),
+              color = Color.White.copy(alpha = 0.18f),
               modifier = Modifier.testTag("walkthrough_replay_step_button"),
             ) {
               Row(
@@ -610,7 +649,7 @@ fun BoxScope.DriverAssistantVoiceSystem(
                 Icon(
                   imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                   contentDescription = null,
-                  tint = AssistantIndigo,
+                  tint = Color.White,
                   modifier = Modifier.size(15.dp),
                 )
                 Text(
@@ -637,11 +676,11 @@ private fun FloatingPurpleSpeakerTab(
     AppLanguage.BN -> "ভয়েস গাইড শুনুন"
     AppLanguage.EN -> "Play voice guide"
   }
-  val tabShape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)
+  val tabShape = CircleShape
 
   Box(
     modifier = modifier
-      .shadow(elevation = 8.dp, shape = tabShape, clip = false)
+      .shadow(elevation = 10.dp, shape = tabShape, clip = false)
       .clip(tabShape)
       .background(
         Brush.linearGradient(
@@ -650,7 +689,7 @@ private fun FloatingPurpleSpeakerTab(
       )
       .minimumInteractiveComponentSize()
       .clickable(onClick = onClick)
-      .padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)
+      .padding(horizontal = 14.dp, vertical = 12.dp)
       .testTag("floating_purple_speaker_button"),
     contentAlignment = Alignment.Center,
   ) {
@@ -726,132 +765,60 @@ private fun AssistantSoundWaveBars(
 }
 
 object DriverWalkthroughCatalog {
+  const val PASSPORT_PHOTO_VOICE_HI =
+    "कृपया साफ रोशनी में सीधे कैमरे की तरफ देखते हुए अपनी पासपोर्ट साइज फोटो अपलोड करें।"
+
+  const val TERMS_DISCLAIMER_VOICE_HI =
+    "कृपया टोटो चालक के नियम और शर्तों को ध्यान से पढ़ें, और नीचे 'मैं सहमत हूँ' के बॉक्स पर टिक लगाकर रजिस्ट्रेशन पूरा करें।"
+
   fun onboardingStepsForStep(step: Int): List<WalkthroughStep> = when (step) {
-    1 -> listOf(
-      WalkthroughStep(
-        targetId = "onboarding_lang_list",
-        textHi = "अपनी पसंदीदा भाषा चुनें — বাংলা, हिंदी या English।",
-        textBn = "আপনার পছন্দের ভাষা বেছে নিন — বাংলা, हिंदी বা English।",
-        textEn = "Choose your preferred language: Bengali, Hindi, or English.",
-      ),
-      WalkthroughStep(
-        targetId = "onboarding_step1_continue",
-        textHi = "भाषा चुनने के बाद आगे बढ़ने के लिए 'जारी रखें' बटन दबाएं।",
-        textBn = "ভাষা বেছে নেওয়ার পর এগিয়ে যেতে 'এগিয়ে যান' বোতামে ট্যাপ করুন।",
-        textEn = "Tap Continue to go to the next step.",
-      ),
-    )
-    2 -> listOf(
-      WalkthroughStep(
-        targetId = "onboarding_vehicle_toto",
-        textHi = "आप जो गाड़ी चलाते हैं उसे चुनें — टोटो / ई-रिक्शा, ऑटो या बाइक।",
-        textBn = "আপনি যে গাড়ি চালান সেটি বেছে নিন — টোটো / ই-রিকশা, অটো বা বাইক।",
-        textEn = "Select the vehicle you drive: Toto / E-Rickshaw, Auto, or Bike.",
-      ),
-      WalkthroughStep(
-        targetId = "onboarding_step2_continue",
-        textHi = "गाड़ी चुनने के बाद 'आगे बढ़ें' बटन पर टैप करें।",
-        textBn = "গাড়ি বেছে নেওয়ার পর 'পরবর্তী' বোতামে ট্যাপ করুন।",
-        textEn = "Tap Next after choosing your vehicle.",
-      ),
-    )
-    3 -> listOf(
-      WalkthroughStep(
-        targetId = "onboarding_district_search",
-        textHi = "यहाँ अपने ज़िले का नाम लिखकर खोजें या नीचे सूची से चुनें।",
-        textBn = "এখানে আপনার জেলার নাম লিখে খুঁজুন বা নিচের তালিকা থেকে বেছে নিন।",
-        textEn = "Search your district here or select it from the list below.",
-      ),
-      WalkthroughStep(
-        targetId = "onboarding_step3_continue",
-        textHi = "अपना ज़िला चुनने के बाद 'आगे बढ़ें' बटन दबाएं।",
-        textBn = "জেলা বেছে নেওয়ার পর 'পরবর্তী' বোতামে ট্যাপ করুন।",
-        textEn = "Tap Next after selecting your district.",
-      ),
-    )
-    4 -> listOf(
-      WalkthroughStep(
-        targetId = "onboarding_use_gps",
-        textHi = "अपना स्टैंड तुरंत सेट करने के लिए 'वर्तमान GPS उपयोग करें' पर टैप करें।",
-        textBn = "আপনার স্ট্যান্ড স্বয়ংক্রিয়ভাবে পেতে 'বর্তমান GPS ব্যবহার করুন' ট্যাপ করুন।",
-        textEn = "Tap Use Current GPS to detect your pickup stand automatically.",
-      ),
-      WalkthroughStep(
-        targetId = "onboarding_village_input",
-        textHi = "आप चाहें तो यहाँ अपने गाँव या बाज़ार का नाम लिख सकते हैं और आगे बढ़ सकते हैं।",
-        textBn = "অথবা এখানে আপনার গ্রাম বা বাজারের নাম লিখে এগিয়ে যান।",
-        textEn = "Or type your village or town name here, then tap Next.",
-      ),
-    )
-    5 -> listOf(
-      WalkthroughStep(
-        targetId = "onboarding_gmail_input",
-        textHi = "साइन-इन करने के लिए यहाँ अपना Gmail पता दर्ज करें।",
-        textBn = "সাইন-ইন করতে এখানে আপনার Gmail ঠিকানা লিখুন।",
-        textEn = "Enter your Gmail address here to sign in.",
-      ),
-      WalkthroughStep(
-        targetId = "onboarding_send_otp",
-        textHi = "कोड पाने के लिए इस बटन पर टैप करें। पहले से रजिस्टर्ड होने पर सीधे होम खुलेगा।",
-        textBn = "কোড পেতে এই বোতামে ট্যাপ করুন। আগে রেজিস্টার করা থাকলে সরাসরি হোম খুলবে।",
-        textEn = "Tap here to send the 4-digit code or sign into your existing profile.",
-      ),
-    )
     6 -> listOf(
       WalkthroughStep(
-        targetId = "onboarding_fullname",
-        textHi = "यहाँ अपना पूरा नाम लिखें ताकि यात्री आपको पहचान सकें।",
-        textBn = "এখানে আপনার পুরো নাম লিখুন যাতে যাত্রী আপনাকে চিনতে পারেন।",
-        textEn = "Enter your full name so passengers can recognize you.",
+        targetId = "onboarding_aadhaar_front",
+        textHi = "यहाँ पीले 'Upload Photo' बटन पर टैप करके अपने आधार कार्ड के आगे के हिस्से का फोटो लें।",
+        textBn = "হলুদ 'Upload Photo' বোতামে ট্যাপ করে আপনার আধার কার্ডের সামনের দিকের ছবি আপলোড করুন।",
+        textEn = "Tap the yellow Upload Photo button to upload the front side of your Aadhaar.",
       ),
       WalkthroughStep(
-        targetId = "onboarding_mobile",
-        textHi = "यहाँ अपना मोबाइल नंबर दर्ज करें और 'आगे बढ़ें' पर टैप करें।",
-        textBn = "আপনার ১০-সংখ্যার মোবাইল নম্বর লিখে 'পরবর্তী' বোতামে ট্যাপ করুন।",
-        textEn = "Enter your 10-digit mobile number and tap Next.",
+        targetId = "onboarding_aadhaar_back",
+        textHi = "अब यहाँ टैप करके अपने आधार कार्ड के पीछे के हिस्से का फोटो अपलोड करें।",
+        textBn = "এবার আপনার আধার কার্ডের পেছনের দিকের ছবি আপলোড করুন।",
+        textEn = "Now upload the back side of your Aadhaar card.",
+      ),
+      WalkthroughStep(
+        targetId = "onboarding_aadhaar_number",
+        textHi = "सैंपल आधार गाइड देखकर यहाँ अपना 12-अंकीय आधार नंबर दर्ज करें।",
+        textBn = "নমুনা আধার গাইড দেখে এখানে আপনার ১২-সংখ্যার আধার নম্বর লিখুন।",
+        textEn = "Enter your 12-digit Aadhaar number using the sample guide.",
+      ),
+      WalkthroughStep(
+        targetId = "onboarding_step6_next",
+        textHi = "आधार विवरण पूरा होने के बाद आगे बढ़ने के लिए 'Next' दबाएं।",
+        textBn = "আধার যাচাই শেষ হলে এগিয়ে যেতে 'Next' ট্যাপ করুন।",
+        textEn = "Tap Next to continue to your Passport Size Photo.",
       ),
     )
     7 -> listOf(
       WalkthroughStep(
-        targetId = "onboarding_take_selfie",
-        textHi = "साफ़ रोशनी में अपनी पासपोर्ट फ़ोटो लेने के लिए 'सेल्फ़ी लें' दबाएं।",
-        textBn = "পরিষ্কার আলোতে নিজের পাসপোর্ট ছবি তুলতে 'সেলফি তুলুন' বোতামে ট্যাপ করুন।",
-        textEn = "Tap Take Selfie to capture a clear passport-style photo.",
+        targetId = "onboarding_passport_tutorial",
+        textHi = PASSPORT_PHOTO_VOICE_HI,
+        textBn = "পরিষ্কার আলোতে সোজা ক্যামেরার দিকে তাকিয়ে আপনার পাসপোর্ট ছবি আপলোড করুন।",
+        textEn = "Look straight at the camera in clear lighting and upload your passport photo.",
       ),
       WalkthroughStep(
-        targetId = "onboarding_upload_photo",
-        textHi = "या गैलरी से साफ़ फ़ोटो चुनें और 'आगे बढ़ें' पर टैप करें।",
-        textBn = "অথবা গ্যালারি থেকে পরিষ্কার ছবি বেছে নিয়ে 'পরবর্তী' ট্যাপ করুন।",
-        textEn = "Or upload a clear photo from your gallery, then tap Next.",
+        targetId = "onboarding_passport_capture_box",
+        textHi = "सेल्फ़ी लेने या गैलरी से पासपोर्ट फोटो अपलोड करने के लिए यहाँ टैप करें।",
+        textBn = "পাসপোর্ট ছবি তুলতে বা গ্যালারি থেকে আপলোড করতে এখানে ট্যাপ করুন।",
+        textEn = "Tap here to take or upload your passport size photo.",
+      ),
+      WalkthroughStep(
+        targetId = "onboarding_step7_next",
+        textHi = "फोटो सेट होने के बाद अगले चरण के लिए 'Next' दबाएं।",
+        textBn = "ছবি প্রস্তুত হলে পরের ধাপে যেতে 'Next' ট্যাপ করুন।",
+        textEn = "Tap Next once your passport photo is ready.",
       ),
     )
     8 -> listOf(
-      WalkthroughStep(
-        targetId = "onboarding_toto_colors",
-        textHi = "अपने टोटो का सही रंग चुनें ताकि यात्री आपकी गाड़ी आसानी से पहचान सकें।",
-        textBn = "আপনার টোটোর সঠিক রঙ বেছে নিন যাতে যাত্রী সহজে গাড়ি চিনতে পারেন।",
-        textEn = "Select your Toto color so passengers can recognize your vehicle.",
-      ),
-      WalkthroughStep(
-        targetId = "onboarding_aadhaar_front",
-        textHi = "यहाँ टैप करके आधार कार्ड के आगे के हिस्से का फोटो लें।",
-        textBn = "KYC সম্পন্ন করতে আধার কার্ডের সামনের দিকের ছবি আপলোড করুন।",
-        textEn = "Upload the front side of your Aadhaar card for KYC.",
-      ),
-      WalkthroughStep(
-        targetId = "onboarding_aadhaar_back",
-        textHi = "यहाँ टैप करके आधार कार्ड के पीछे के हिस्से का फोटो लें।",
-        textBn = "এবার আধার কার্ডের পেছনের দিকের পরিষ্কার ছবি আপলোড করুন।",
-        textEn = "Now upload the back side of your Aadhaar card.",
-      ),
-      WalkthroughStep(
-        targetId = "onboarding_complete_reg",
-        textHi = "अब नियम और शर्तें देखने के लिए 'आगे बढ़ें' बटन पर टैप करें।",
-        textBn = "এবার নিয়ম ও শর্তাবলী দেখতে 'পরবর্তী' বোতামে ট্যাপ করুন।",
-        textEn = "Tap Next to review the Toto Captain Terms & Conditions.",
-      ),
-    )
-    else -> listOf(
       WalkthroughStep(
         targetId = "onboarding_terms_card",
         textHi = TERMS_DISCLAIMER_VOICE_HI,
@@ -871,10 +838,8 @@ object DriverWalkthroughCatalog {
         textEn = "Tap Submit & Start Driving to complete registration and go online.",
       ),
     )
+    else -> emptyList()
   }
-
-  const val TERMS_DISCLAIMER_VOICE_HI =
-    "कृपया टोटो चालक के नियम और शर्तों को ध्यान से पढ़ें, और नीचे 'मैं सहमत हूँ' के बॉक्स पर टिक लगाकर रजिस्ट्रेशन पूरा करें।"
 
   fun homeDutySteps(): List<WalkthroughStep> = listOf(
     WalkthroughStep(

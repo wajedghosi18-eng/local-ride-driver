@@ -100,11 +100,11 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.play.services.location)
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services)
+  implementation(libs.googleid)
 
   // Unused template dependencies commented out for APK size and build speed:
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
-  // implementation(libs.googleid)
   // implementation(libs.play.services.auth)
   // implementation(libs.accompanist.permissions)
   // implementation(libs.androidx.datastore.preferences)

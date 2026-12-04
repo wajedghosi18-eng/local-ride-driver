@@ -82,14 +82,26 @@ class DriverRepository(
     val path = "$COLLECTION_DRIVERS/$uid"
     return try {
       val firestore = requireDb()
+      if (uid.isNotBlank()) {
+        val snap = runCatching {
+          firestore.collection(COLLECTION_DRIVERS).document(uid).get().await()
+        }.getOrNull()
+        if (snap != null && snap.exists()) {
+          return Result.success(
+            snap.toObject(TotoDriver::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+          )
+        }
+      }
       val trimmedEmail = email.trim()
       if (trimmedEmail.isNotBlank()) {
-        val query = firestore.collection(COLLECTION_DRIVERS)
-          .whereEqualTo("email", trimmedEmail)
-          .limit(1)
-          .get()
-          .await()
-        val firstDoc = query.documents.firstOrNull()
+        val query = runCatching {
+          firestore.collection(COLLECTION_DRIVERS)
+            .whereEqualTo("email", trimmedEmail)
+            .limit(1)
+            .get()
+            .await()
+        }.getOrNull()
+        val firstDoc = query?.documents?.firstOrNull()
         if (firstDoc != null && firstDoc.exists()) {
           return Result.success(
             firstDoc.toObject(TotoDriver::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -97,25 +109,19 @@ class DriverRepository(
         }
         val lowerEmail = trimmedEmail.lowercase()
         if (lowerEmail != trimmedEmail) {
-          val lowerQuery = firestore.collection(COLLECTION_DRIVERS)
-            .whereEqualTo("email", lowerEmail)
-            .limit(1)
-            .get()
-            .await()
-          val lowerDoc = lowerQuery.documents.firstOrNull()
+          val lowerQuery = runCatching {
+            firestore.collection(COLLECTION_DRIVERS)
+              .whereEqualTo("email", lowerEmail)
+              .limit(1)
+              .get()
+              .await()
+          }.getOrNull()
+          val lowerDoc = lowerQuery?.documents?.firstOrNull()
           if (lowerDoc != null && lowerDoc.exists()) {
             return Result.success(
               lowerDoc.toObject(TotoDriver::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             )
           }
-        }
-      }
-      if (uid.isNotBlank()) {
-        val snap = firestore.collection(COLLECTION_DRIVERS).document(uid).get().await()
-        if (snap.exists()) {
-          return Result.success(
-            snap.toObject(TotoDriver::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-          )
         }
       }
       Result.success(null)
