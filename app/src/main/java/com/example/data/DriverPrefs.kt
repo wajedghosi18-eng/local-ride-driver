@@ -81,6 +81,15 @@ class DriverPrefs(context: Context) {
       .apply()
   }
 
+  fun hasWalkthroughAutoPlayed(screenKey: String): Boolean =
+    prefs.getBoolean("${KEY_WALKTHROUGH_PREFIX}$screenKey", false)
+
+  fun markWalkthroughAutoPlayed(screenKey: String) {
+    prefs.edit()
+      .putBoolean("${KEY_WALKTHROUGH_PREFIX}$screenKey", true)
+      .apply()
+  }
+
   fun clearAllOnboarding() {
     prefs.edit()
       .remove(KEY_ONBOARDING_COMPLETE)
@@ -98,6 +107,7 @@ class DriverPrefs(context: Context) {
     const val KEY_SIGNED_IN_PHOTO_URL = "signed_in_photo_url"
     const val KEY_UPDATE_DISMISSED_VERSION = "update_dismissed_version"
     const val KEY_UPDATE_DISMISSED_AT = "update_dismissed_at"
+    const val KEY_WALKTHROUGH_PREFIX = "walkthrough_autoplay_"
     const val TWENTY_FOUR_HOURS_MS = 24L * 60L * 60L * 1000L
   }
 }

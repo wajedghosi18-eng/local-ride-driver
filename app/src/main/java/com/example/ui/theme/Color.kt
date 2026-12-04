@@ -21,6 +21,8 @@ val RapidoYellow = Color(0xFFFFD600)
 val RapidoJetBlack = Color(0xFF111827)
 val RapidoEmerald = Color(0xFF10B981)
 val CoralRed = Color(0xFFEF4444)
+val AssistantIndigo = Color(0xFF6366F1)
+val AssistantViolet = Color(0xFF8B5CF6)
 
 val LightBackground = Color(0xFFF5F8F6)
 val LightSurface = Color(0xFFFFFFFF)

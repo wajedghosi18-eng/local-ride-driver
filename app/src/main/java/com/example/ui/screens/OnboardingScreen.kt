@@ -63,11 +63,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.DriverPrefs
 import com.example.localization.AppStrings
 import com.example.localization.stringsFor
 import com.example.model.AppLanguage
 import com.example.model.DriverCatalog
 import com.example.model.VehicleType
+import com.example.ui.components.DriverAssistantVoiceSystem
+import com.example.ui.components.DriverWalkthroughCatalog
+import com.example.ui.components.SpotlightRegistry
+import com.example.ui.components.rememberDriverTtsSpeaker
+import com.example.ui.components.spotlightTarget
 import com.example.util.MediaAndLocationUtils
 import com.example.viewmodel.OnboardingUiState
 import com.example.viewmodel.OnboardingViewModel
@@ -77,14 +83,18 @@ import kotlinx.coroutines.launch
 fun OnboardingScreen(
   viewModel: OnboardingViewModel,
   state: OnboardingUiState,
+  prefs: DriverPrefs,
   onCompleted: (String) -> Unit,
 ) {
   val strings = remember(state.language) { stringsFor(state.language) }
+  val spotlightRegistry = remember { SpotlightRegistry() }
+  val ttsSpeaker = rememberDriverTtsSpeaker()
 
   BackHandler(enabled = state.currentStep > 1) {
     viewModel.previousStep()
   }
 
+  Box(modifier = Modifier.fillMaxSize()) {
   Scaffold(
     contentWindowInsets = WindowInsets.safeDrawing,
     containerColor = MaterialTheme.colorScheme.background,
@@ -169,18 +179,21 @@ fun OnboardingScreen(
           1 -> LanguageSelectionStep(
             selectedLanguage = state.language,
             strings = strings,
+            spotlightRegistry = spotlightRegistry,
             onSelectLanguage = { viewModel.selectLanguage(it) },
             onContinue = { viewModel.nextStep() },
           )
           2 -> VehicleSelectionStep(
             selectedVehicle = state.vehicleType,
             strings = strings,
+            spotlightRegistry = spotlightRegistry,
             onSelectVehicle = { viewModel.selectVehicle(it) },
             onContinue = { viewModel.nextStep() },
           )
           3 -> DistrictSelectionStep(
             selectedDistrict = state.district,
             strings = strings,
+            spotlightRegistry = spotlightRegistry,
             onSelectDistrict = { viewModel.selectDistrict(it) },
             onContinue = { viewModel.nextStep() },
           )
@@ -188,11 +201,13 @@ fun OnboardingScreen(
             state = state,
             strings = strings,
             viewModel = viewModel,
+            spotlightRegistry = spotlightRegistry,
             onContinue = { viewModel.nextStep() },
           )
           5 -> GoogleSignInStep(
             strings = strings,
             isCheckingProfile = state.isCheckingExistingProfile,
+            spotlightRegistry = spotlightRegistry,
             onSignedIn = { accountResult ->
               viewModel.onGoogleAccountSignedIn(
                 accountResult = accountResult,
@@ -204,6 +219,7 @@ fun OnboardingScreen(
           6 -> NameAndMobileStep(
             state = state,
             strings = strings,
+            spotlightRegistry = spotlightRegistry,
             onNameChange = { viewModel.updateFullName(it) },
             onMobileChange = { viewModel.updateMobileNumber(it) },
             onContinue = {
@@ -217,6 +233,7 @@ fun OnboardingScreen(
           7 -> PassportPhotoStep(
             state = state,
             strings = strings,
+            spotlightRegistry = spotlightRegistry,
             onPhotoCaptured = { viewModel.setPassportPhoto(it) },
             onError = { viewModel.setError(it) },
             onContinue = { viewModel.nextStep() },
@@ -225,11 +242,32 @@ fun OnboardingScreen(
             state = state,
             strings = strings,
             viewModel = viewModel,
+            spotlightRegistry = spotlightRegistry,
             onComplete = { viewModel.completeRegistration(onCompleted) },
           )
         }
       }
     }
+  }
+
+    val onboardingSteps = remember(state.currentStep) {
+      DriverWalkthroughCatalog.onboardingStepsForStep(state.currentStep)
+    }
+    val autoPlayKey = when (state.currentStep) {
+      1 -> "onboarding_intro"
+      7 -> "onboarding_kyc_photo"
+      8 -> "onboarding_kyc_aadhaar"
+      else -> null
+    }
+    DriverAssistantVoiceSystem(
+      screenKey = "onboarding_${state.currentStep}",
+      autoPlayKey = autoPlayKey,
+      language = state.language,
+      steps = onboardingSteps,
+      spotlightRegistry = spotlightRegistry,
+      prefs = prefs,
+      ttsSpeaker = ttsSpeaker,
+    )
   }
 }
 
@@ -237,6 +275,7 @@ fun OnboardingScreen(
 private fun LanguageSelectionStep(
   selectedLanguage: AppLanguage,
   strings: AppStrings,
+  spotlightRegistry: SpotlightRegistry,
   onSelectLanguage: (AppLanguage) -> Unit,
   onContinue: () -> Unit,
 ) {
@@ -268,49 +307,56 @@ private fun LanguageSelectionStep(
 
     Spacer(Modifier.height(4.dp))
 
-    AppLanguage.entries.forEach { lang ->
-      val isSelected = lang == selectedLanguage
-      Surface(
-        modifier = Modifier
-          .fillMaxWidth()
-          .minimumInteractiveComponentSize()
-          .testTag("lang_card_${lang.code}")
-          .clickable { onSelectLanguage(lang) },
-        shape = RoundedCornerShape(20.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-          width = if (isSelected) 2.dp else 1.dp,
-          color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-        ),
-        tonalElevation = if (isSelected) 3.dp else 0.dp,
-      ) {
-        Row(
+    Column(
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .spotlightTarget(spotlightRegistry, "onboarding_lang_list"),
+    ) {
+      AppLanguage.entries.forEach { lang ->
+        val isSelected = lang == selectedLanguage
+        Surface(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 20.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
+            .minimumInteractiveComponentSize()
+            .testTag("lang_card_${lang.code}")
+            .clickable { onSelectLanguage(lang) },
+          shape = RoundedCornerShape(20.dp),
+          color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+          border = BorderStroke(
+            width = if (isSelected) 2.dp else 1.dp,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+          ),
+          tonalElevation = if (isSelected) 3.dp else 0.dp,
         ) {
-          Column {
-            Text(
-              text = lang.nativeLabel,
-              style = MaterialTheme.typography.headlineSmall,
-              fontWeight = FontWeight.Bold,
-              color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-              text = lang.englishLabel,
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          if (isSelected) {
-            Icon(
-              imageVector = Icons.Filled.CheckCircle,
-              contentDescription = lang.nativeLabel,
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(28.dp),
-            )
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column {
+              Text(
+                text = lang.nativeLabel,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = lang.englishLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            if (isSelected) {
+              Icon(
+                imageVector = Icons.Filled.CheckCircle,
+                contentDescription = lang.nativeLabel,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp),
+              )
+            }
           }
         }
       }
@@ -323,6 +369,7 @@ private fun LanguageSelectionStep(
       modifier = Modifier
         .fillMaxWidth()
         .height(54.dp)
+        .spotlightTarget(spotlightRegistry, "onboarding_step1_continue")
         .testTag("step1_continue_button"),
       shape = RoundedCornerShape(16.dp),
     ) {
@@ -335,6 +382,7 @@ private fun LanguageSelectionStep(
 private fun VehicleSelectionStep(
   selectedVehicle: VehicleType,
   strings: AppStrings,
+  spotlightRegistry: SpotlightRegistry,
   onSelectVehicle: (VehicleType) -> Unit,
   onContinue: () -> Unit,
 ) {
@@ -351,35 +399,42 @@ private fun VehicleSelectionStep(
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
-    VehicleOptionCard(
-      icon = Icons.Filled.ElectricRickshaw,
-      title = "🛺 ${strings.vehicleTotoTitle}",
-      description = strings.vehicleTotoDesc,
-      badge = strings.recommendedBadge,
-      selected = selectedVehicle == VehicleType.TOTO,
-      testTag = "vehicle_card_toto",
-      onClick = { onSelectVehicle(VehicleType.TOTO) },
-    )
+    Column(
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .spotlightTarget(spotlightRegistry, "onboarding_vehicle_toto"),
+    ) {
+      VehicleOptionCard(
+        icon = Icons.Filled.ElectricRickshaw,
+        title = "🛺 ${strings.vehicleTotoTitle}",
+        description = strings.vehicleTotoDesc,
+        badge = strings.recommendedBadge,
+        selected = selectedVehicle == VehicleType.TOTO,
+        testTag = "vehicle_card_toto",
+        onClick = { onSelectVehicle(VehicleType.TOTO) },
+      )
 
-    VehicleOptionCard(
-      icon = Icons.Filled.LocalTaxi,
-      title = strings.vehicleAutoTitle,
-      description = strings.vehicleAutoDesc,
-      badge = null,
-      selected = selectedVehicle == VehicleType.AUTO,
-      testTag = "vehicle_card_auto",
-      onClick = { onSelectVehicle(VehicleType.AUTO) },
-    )
+      VehicleOptionCard(
+        icon = Icons.Filled.LocalTaxi,
+        title = strings.vehicleAutoTitle,
+        description = strings.vehicleAutoDesc,
+        badge = null,
+        selected = selectedVehicle == VehicleType.AUTO,
+        testTag = "vehicle_card_auto",
+        onClick = { onSelectVehicle(VehicleType.AUTO) },
+      )
 
-    VehicleOptionCard(
-      icon = Icons.AutoMirrored.Filled.DirectionsBike,
-      title = strings.vehicleBikeTitle,
-      description = strings.vehicleBikeDesc,
-      badge = null,
-      selected = selectedVehicle == VehicleType.BIKE,
-      testTag = "vehicle_card_bike",
-      onClick = { onSelectVehicle(VehicleType.BIKE) },
-    )
+      VehicleOptionCard(
+        icon = Icons.AutoMirrored.Filled.DirectionsBike,
+        title = strings.vehicleBikeTitle,
+        description = strings.vehicleBikeDesc,
+        badge = null,
+        selected = selectedVehicle == VehicleType.BIKE,
+        testTag = "vehicle_card_bike",
+        onClick = { onSelectVehicle(VehicleType.BIKE) },
+      )
+    }
 
     Spacer(Modifier.weight(1f, fill = true))
 
@@ -388,6 +443,7 @@ private fun VehicleSelectionStep(
       modifier = Modifier
         .fillMaxWidth()
         .height(54.dp)
+        .spotlightTarget(spotlightRegistry, "onboarding_step2_continue")
         .testTag("step2_continue_button"),
       shape = RoundedCornerShape(16.dp),
     ) {
@@ -479,6 +535,7 @@ private fun VehicleOptionCard(
 private fun DistrictSelectionStep(
   selectedDistrict: String,
   strings: AppStrings,
+  spotlightRegistry: SpotlightRegistry,
   onSelectDistrict: (String) -> Unit,
   onContinue: () -> Unit,
 ) {
@@ -508,6 +565,7 @@ private fun DistrictSelectionStep(
       shape = RoundedCornerShape(14.dp),
       modifier = Modifier
         .fillMaxWidth()
+        .spotlightTarget(spotlightRegistry, "onboarding_district_search")
         .testTag("district_search_input"),
     )
 
@@ -582,6 +640,7 @@ private fun DistrictSelectionStep(
       modifier = Modifier
         .fillMaxWidth()
         .height(54.dp)
+        .spotlightTarget(spotlightRegistry, "onboarding_step3_continue")
         .testTag("step3_continue_button"),
       shape = RoundedCornerShape(16.dp),
     ) {
@@ -596,6 +655,7 @@ private fun VillageSelectionStep(
   state: OnboardingUiState,
   strings: AppStrings,
   viewModel: OnboardingViewModel,
+  spotlightRegistry: SpotlightRegistry,
   onContinue: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -664,6 +724,7 @@ private fun VillageSelectionStep(
       modifier = Modifier
         .fillMaxWidth()
         .height(50.dp)
+        .spotlightTarget(spotlightRegistry, "onboarding_use_gps")
         .testTag("use_gps_button"),
       shape = RoundedCornerShape(14.dp),
     ) {
@@ -686,6 +747,7 @@ private fun VillageSelectionStep(
       shape = RoundedCornerShape(14.dp),
       modifier = Modifier
         .fillMaxWidth()
+        .spotlightTarget(spotlightRegistry, "onboarding_village_input")
         .testTag("custom_village_input"),
     )
 

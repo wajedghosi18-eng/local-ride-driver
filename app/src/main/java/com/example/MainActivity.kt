@@ -66,9 +66,13 @@ import com.example.data.DriverPrefs
 import com.example.data.DriverRepository
 import com.example.localization.stringsFor
 import com.example.model.UiState
+import com.example.ui.components.DriverAssistantVoiceSystem
+import com.example.ui.components.DriverWalkthroughCatalog
 import com.example.ui.components.FloatingVoiceCallOverlay
 import com.example.ui.components.HiddenWebRtcAudioBridge
+import com.example.ui.components.SpotlightRegistry
 import com.example.ui.components.UpdatePopupDialog
+import com.example.ui.components.rememberDriverTtsSpeaker
 import com.example.ui.screens.HomeTab
 import com.example.ui.screens.MyRidesTab
 import com.example.ui.screens.OnboardingScreen
@@ -184,6 +188,7 @@ fun LocalRideDriverApp() {
     OnboardingScreen(
       viewModel = onboardingViewModel,
       state = onboardingState,
+      prefs = prefs,
       onCompleted = { resolvedDriverId ->
         forceOnboarding = false
         activeDriverId = resolvedDriverId
@@ -298,6 +303,14 @@ private fun AuthenticatedDriverRoot(
         }
       } else {
         var selectedTab by remember { mutableIntStateOf(0) }
+        val spotlightRegistry = remember { SpotlightRegistry() }
+        val ttsSpeaker = rememberDriverTtsSpeaker()
+
+        LaunchedEffect(selectedTab) {
+          if (selectedTab != 0) {
+            ttsSpeaker.stop()
+          }
+        }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
           val useRail = maxWidth >= 600.dp
@@ -429,6 +442,7 @@ private fun AuthenticatedDriverRoot(
                     onSendVoiceMessage = { ride, voiceBase64, durationSec ->
                       viewModel.sendRideVoiceMessage(ride, driver, voiceBase64, durationSec)
                     },
+                    spotlightRegistry = spotlightRegistry,
                   )
                   1 -> MyRidesTab(
                     myRidesState = myRidesState,
@@ -485,6 +499,45 @@ private fun AuthenticatedDriverRoot(
             onEndCall = { viewModel.endVoiceCall() },
             modifier = Modifier.align(Alignment.TopCenter),
           )
+
+          if (selectedTab == 0) {
+            val activeStatuses = remember {
+              setOf("accepted", "arrived", "started", "ongoing", "in_progress")
+            }
+            val fallbackHomeRide = (myRidesState as? UiState.Success)?.data
+              ?.firstOrNull { it.status.trim().lowercase() in activeStatuses }
+            val currentLiveRide = liveActiveRide
+            val activeHomeRide = if (currentLiveRide != null &&
+              currentLiveRide.status.trim().lowercase() in activeStatuses
+            ) {
+              currentLiveRide
+            } else {
+              fallbackHomeRide
+            }
+            val isTripInProgress =
+              activeHomeRide?.status?.trim()?.lowercase() in setOf("in_progress", "started", "ongoing")
+            val assistantSteps = if (activeHomeRide != null) {
+              DriverWalkthroughCatalog.activeRideSteps(isTripInProgress)
+            } else {
+              DriverWalkthroughCatalog.homeDutySteps()
+            }
+            val screenKey = when {
+              activeHomeRide != null && isTripInProgress -> "active_ride_drop"
+              activeHomeRide != null -> "active_ride_pickup"
+              else -> "home_duty"
+            }
+            val autoPlayKey = if (activeHomeRide != null) "active_ride" else "home_duty"
+
+            DriverAssistantVoiceSystem(
+              screenKey = screenKey,
+              autoPlayKey = autoPlayKey,
+              language = language,
+              steps = assistantSteps,
+              spotlightRegistry = spotlightRegistry,
+              prefs = prefs,
+              ttsSpeaker = ttsSpeaker,
+            )
+          }
           }
         }
 

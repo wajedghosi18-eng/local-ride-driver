@@ -106,7 +106,9 @@ import com.example.model.TotoRide
 import com.example.model.UiState
 import com.example.ui.components.DriverAvatar
 import com.example.ui.components.LiveAreaMapCard
+import com.example.ui.components.SpotlightRegistry
 import com.example.ui.components.VoiceNotePlayerRow
+import com.example.ui.components.spotlightTarget
 import com.example.ui.theme.AmberCaptain
 import com.example.ui.theme.CoralRed
 import com.example.ui.theme.OfflineRed
@@ -151,6 +153,7 @@ fun HomeTab(
   onCompleteRide: (TotoRide) -> Unit,
   onCallPassenger: (TotoRide, String) -> Unit = { _, _ -> },
   onSendVoiceMessage: (TotoRide, String, Int) -> Unit,
+  spotlightRegistry: SpotlightRegistry? = null,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -430,6 +433,7 @@ fun HomeTab(
               ),
               modifier = Modifier
                 .minimumInteractiveComponentSize()
+                .spotlightTarget(spotlightRegistry, "home_online_switch")
                 .testTag("online_status_switch"),
             )
           }
@@ -440,16 +444,22 @@ fun HomeTab(
 
     // Live Area Map
     item(key = "live_area_map") {
-      LiveAreaMapCard(
-        village = driver.village,
-        district = driver.district,
-        isOnline = driver.online,
-        lat = driver.lat,
-        lng = driver.lng,
-        activeOrPendingRide = focusRide,
-        strings = strings,
-        displayPickupLabel = mapPickupDisplay,
-      )
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .spotlightTarget(spotlightRegistry, "home_live_map"),
+      ) {
+        LiveAreaMapCard(
+          village = driver.village,
+          district = driver.district,
+          isOnline = driver.online,
+          lat = driver.lat,
+          lng = driver.lng,
+          activeOrPendingRide = focusRide,
+          strings = strings,
+          displayPickupLabel = mapPickupDisplay,
+        )
+      }
     }
 
     // Active Ride Screen (2-Stage Pickup -> Drop Turn-by-Turn Navigation + Voice/SMS + Trip Controls)
@@ -548,6 +558,7 @@ fun HomeTab(
               modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
+                .spotlightTarget(spotlightRegistry, "active_navigate_btn")
                 .testTag("navigate_google_maps_button"),
               shape = RoundedCornerShape(14.dp),
             ) {
@@ -578,6 +589,7 @@ fun HomeTab(
                 modifier = Modifier
                   .fillMaxWidth()
                   .heightIn(min = 56.dp)
+                  .spotlightTarget(spotlightRegistry, "active_reached_pickup_btn")
                   .testTag("reached_pickup_start_trip_button"),
                 shape = RoundedCornerShape(14.dp),
               ) {
@@ -632,6 +644,7 @@ fun HomeTab(
               modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp)
+                .spotlightTarget(spotlightRegistry, "active_call_passenger_btn")
                 .testTag("voice_call_passenger_button"),
               shape = RoundedCornerShape(14.dp),
             ) {
@@ -682,6 +695,7 @@ fun HomeTab(
               playingId = playingRideId,
               onPlayingChanged = { playingRideId = it },
               onSendVoice = { b64, sec -> onSendVoiceMessage(ride, b64, sec) },
+              spotlightRegistry = spotlightRegistry,
             )
 
             if (isTripInProgress) {
@@ -698,6 +712,7 @@ fun HomeTab(
                 modifier = Modifier
                   .fillMaxWidth()
                   .height(54.dp)
+                  .spotlightTarget(spotlightRegistry, "active_complete_ride_btn")
                   .testTag("home_complete_ride_button"),
                 shape = RoundedCornerShape(14.dp),
               ) {
@@ -1316,6 +1331,7 @@ private fun RideCommunicationSection(
   playingId: String?,
   onPlayingChanged: (String?) -> Unit,
   onSendVoice: (String, Int) -> Unit,
+  spotlightRegistry: SpotlightRegistry? = null,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -1501,6 +1517,7 @@ private fun RideCommunicationSection(
               .size(68.dp)
               .offset(y = micLiftOffset)
               .scale(micScale)
+              .spotlightTarget(spotlightRegistry, "active_voice_mic_btn")
               .testTag(if (isRecording) "stop_send_voice_button" else "record_voice_note_button"),
           ) {
             Box(contentAlignment = Alignment.Center) {

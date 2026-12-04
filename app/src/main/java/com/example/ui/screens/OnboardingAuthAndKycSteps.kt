@@ -82,7 +82,9 @@ import com.example.localization.AppStrings
 import com.example.model.DriverCatalog
 import com.example.ui.components.Base64DocumentImage
 import com.example.ui.components.DriverAvatar
+import com.example.ui.components.SpotlightRegistry
 import com.example.ui.components.TotoColorDot
+import com.example.ui.components.spotlightTarget
 import com.example.ui.theme.OnlineGreen
 import com.example.util.MediaAndLocationUtils
 import com.example.viewmodel.OnboardingUiState
@@ -93,6 +95,7 @@ import kotlinx.coroutines.launch
 fun GoogleSignInStep(
   strings: AppStrings,
   isCheckingProfile: Boolean,
+  spotlightRegistry: SpotlightRegistry? = null,
   onSignedIn: (com.example.auth.GoogleSignInAccountResult) -> Unit,
   onError: (String?) -> Unit,
 ) {
@@ -210,6 +213,7 @@ fun GoogleSignInStep(
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
           .fillMaxWidth()
+          .spotlightTarget(spotlightRegistry, "onboarding_gmail_input")
           .testTag("gmail_address_input"),
       )
 
@@ -221,6 +225,7 @@ fun GoogleSignInStep(
         modifier = Modifier
           .fillMaxWidth()
           .height(56.dp)
+          .spotlightTarget(spotlightRegistry, "onboarding_send_otp")
           .testTag("send_otp_button"),
         shape = RoundedCornerShape(16.dp),
       ) {
@@ -417,6 +422,7 @@ fun GoogleSignInStep(
 fun NameAndMobileStep(
   state: OnboardingUiState,
   strings: AppStrings,
+  spotlightRegistry: SpotlightRegistry? = null,
   onNameChange: (String) -> Unit,
   onMobileChange: (String) -> Unit,
   onContinue: () -> Unit,
@@ -442,6 +448,7 @@ fun NameAndMobileStep(
       shape = RoundedCornerShape(14.dp),
       modifier = Modifier
         .fillMaxWidth()
+        .spotlightTarget(spotlightRegistry, "onboarding_fullname")
         .testTag("full_name_input"),
     )
 
@@ -455,6 +462,7 @@ fun NameAndMobileStep(
       shape = RoundedCornerShape(14.dp),
       modifier = Modifier
         .fillMaxWidth()
+        .spotlightTarget(spotlightRegistry, "onboarding_mobile")
         .testTag("mobile_number_input"),
     )
 
@@ -477,6 +485,7 @@ fun NameAndMobileStep(
 fun PassportPhotoStep(
   state: OnboardingUiState,
   strings: AppStrings,
+  spotlightRegistry: SpotlightRegistry? = null,
   onPhotoCaptured: (String) -> Unit,
   onError: (String) -> Unit,
   onContinue: () -> Unit,
@@ -614,6 +623,7 @@ fun PassportPhotoStep(
         modifier = Modifier
           .weight(1f)
           .height(52.dp)
+          .spotlightTarget(spotlightRegistry, "onboarding_take_selfie")
           .testTag("take_selfie_button"),
         shape = RoundedCornerShape(14.dp),
       ) {
@@ -631,6 +641,7 @@ fun PassportPhotoStep(
         modifier = Modifier
           .weight(1f)
           .height(52.dp)
+          .spotlightTarget(spotlightRegistry, "onboarding_upload_photo")
           .testTag("upload_passport_button"),
         shape = RoundedCornerShape(14.dp),
       ) {
@@ -660,6 +671,7 @@ fun TotoColorAndAadhaarStep(
   state: OnboardingUiState,
   strings: AppStrings,
   viewModel: OnboardingViewModel,
+  spotlightRegistry: SpotlightRegistry? = null,
   onComplete: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -698,7 +710,12 @@ fun TotoColorAndAadhaarStep(
       fontWeight = FontWeight.Bold,
     )
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .spotlightTarget(spotlightRegistry, "onboarding_toto_colors"),
+    ) {
       DriverCatalog.totoColors.forEach { colorOption ->
         val isSelected = colorOption.id == state.selectedColor.id
         Surface(
@@ -782,7 +799,9 @@ fun TotoColorAndAadhaarStep(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
           )
         },
-        modifier = Modifier.weight(1f),
+        modifier = Modifier
+          .weight(1f)
+          .spotlightTarget(spotlightRegistry, "onboarding_aadhaar_front"),
       )
 
       AadhaarUploadCard(
@@ -796,7 +815,9 @@ fun TotoColorAndAadhaarStep(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
           )
         },
-        modifier = Modifier.weight(1f),
+        modifier = Modifier
+          .weight(1f)
+          .spotlightTarget(spotlightRegistry, "onboarding_aadhaar_back"),
       )
     }
 
@@ -808,6 +829,7 @@ fun TotoColorAndAadhaarStep(
       modifier = Modifier
         .fillMaxWidth()
         .height(56.dp)
+        .spotlightTarget(spotlightRegistry, "onboarding_complete_reg")
         .testTag("complete_registration_button"),
       shape = RoundedCornerShape(16.dp),
     ) {
