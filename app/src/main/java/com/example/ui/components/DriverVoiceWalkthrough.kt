@@ -133,7 +133,6 @@ class DriverTtsSpeaker(context: Context) {
   private var tts: TextToSpeech? = null
   private var isInitialized = false
   private var pendingText: String? = null
-  private var pendingLocale: Locale? = null
 
   var isSpeaking by mutableStateOf(false)
     private set
@@ -143,13 +142,12 @@ class DriverTtsSpeaker(context: Context) {
       tts = TextToSpeech(appContext) { status ->
         if (status == TextToSpeech.SUCCESS) {
           isInitialized = true
+          applyHindiLanguage(tts)
           configureProgressListener()
           val queuedText = pendingText
-          val queuedLocale = pendingLocale
-          if (!queuedText.isNullOrBlank() && queuedLocale != null) {
+          if (!queuedText.isNullOrBlank()) {
             pendingText = null
-            pendingLocale = null
-            speakInternal(queuedText, queuedLocale)
+            speakInternal(queuedText)
           }
         } else {
           Log.w(TAG, "TextToSpeech init failed with status=$status")
@@ -157,6 +155,20 @@ class DriverTtsSpeaker(context: Context) {
       }
     } catch (e: Exception) {
       Log.w(TAG, "TextToSpeech constructor warning: ${e.message}")
+    }
+  }
+
+  private fun applyHindiLanguage(engine: TextToSpeech?) {
+    if (engine == null) return
+    runCatching {
+      val result = engine.setLanguage(HINDI_LOCALE)
+      if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+        val plainHindi = Locale("hi")
+        val fallbackResult = engine.isLanguageAvailable(plainHindi)
+        if (fallbackResult >= TextToSpeech.LANG_AVAILABLE) {
+          engine.setLanguage(plainHindi)
+        }
+      }
     }
   }
 
@@ -183,55 +195,26 @@ class DriverTtsSpeaker(context: Context) {
     }
   }
 
-  fun speak(text: String, language: AppLanguage) {
+  fun speak(text: String) {
     val clean = text.trim()
     if (clean.isEmpty()) return
-    val targetLocale = when (language) {
-      AppLanguage.HI -> Locale("hi", "IN")
-      AppLanguage.BN -> Locale("bn", "IN")
-      AppLanguage.EN -> Locale("en", "IN")
-    }
     if (!isInitialized || tts == null) {
       pendingText = clean
-      pendingLocale = targetLocale
       return
     }
-    speakInternal(clean, targetLocale)
+    speakInternal(clean)
   }
 
-  private fun speakInternal(text: String, primaryLocale: Locale) {
+  private fun speakInternal(text: String) {
     try {
       val engine = tts ?: return
-      val availability = runCatching { engine.isLanguageAvailable(primaryLocale) }
-        .getOrDefault(TextToSpeech.LANG_MISSING_DATA)
-      if (availability >= TextToSpeech.LANG_AVAILABLE) {
-        engine.language = primaryLocale
-      } else if (primaryLocale.language == "bn") {
-        val bdLocale = Locale("bn", "BD")
-        val bdAvail = runCatching { engine.isLanguageAvailable(bdLocale) }
-          .getOrDefault(TextToSpeech.LANG_MISSING_DATA)
-        if (bdAvail >= TextToSpeech.LANG_AVAILABLE) {
-          engine.language = bdLocale
-        } else {
-          runCatching { engine.language = Locale.getDefault() }
-        }
-      } else if (primaryLocale.language == "hi") {
-        val hiPlain = Locale("hi")
-        val hiAvail = runCatching { engine.isLanguageAvailable(hiPlain) }
-          .getOrDefault(TextToSpeech.LANG_MISSING_DATA)
-        if (hiAvail >= TextToSpeech.LANG_AVAILABLE) {
-          engine.language = hiPlain
-        } else {
-          runCatching { engine.language = Locale.getDefault() }
-        }
-      } else {
-        runCatching { engine.language = Locale.US }
-      }
+      applyHindiLanguage(engine)
       engine.setSpeechRate(0.96f)
+      val utteranceId = "driver_guide_${System.currentTimeMillis()}"
       val params = Bundle().apply {
-        putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "driver_guide_${System.currentTimeMillis()}")
+        putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
       }
-      engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, "driver_guide_${System.currentTimeMillis()}")
+      engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
       isSpeaking = true
     } catch (e: Exception) {
       Log.w(TAG, "TTS speak warning: ${e.message}")
@@ -241,7 +224,6 @@ class DriverTtsSpeaker(context: Context) {
 
   fun stop() {
     pendingText = null
-    pendingLocale = null
     isSpeaking = false
     runCatching { tts?.stop() }
   }
@@ -254,6 +236,7 @@ class DriverTtsSpeaker(context: Context) {
 
   private companion object {
     const val TAG = "DriverTtsSpeaker"
+    val HINDI_LOCALE: Locale = Locale("hi", "IN")
   }
 }
 
@@ -288,9 +271,9 @@ fun BoxScope.DriverAssistantVoiceSystem(
     ttsSpeaker.stop()
     currentStepIndex = 0
     isOverlayVisible = true
-    val firstText = steps.firstOrNull()?.textFor(language).orEmpty()
-    if (firstText.isNotBlank()) {
-      ttsSpeaker.speak(firstText, language)
+    val firstHindiText = steps.firstOrNull()?.textHi.orEmpty()
+    if (firstHindiText.isNotBlank()) {
+      ttsSpeaker.speak(firstHindiText)
     }
   }
 
@@ -307,9 +290,9 @@ fun BoxScope.DriverAssistantVoiceSystem(
       currentStepIndex = 0
     } else {
       currentStepIndex = nextIdx
-      val nextText = steps[nextIdx].textFor(language)
-      if (nextText.isNotBlank()) {
-        ttsSpeaker.speak(nextText, language)
+      val nextHindiText = steps[nextIdx].textHi
+      if (nextHindiText.isNotBlank()) {
+        ttsSpeaker.speak(nextHindiText)
       }
     }
   }
@@ -318,8 +301,8 @@ fun BoxScope.DriverAssistantVoiceSystem(
   LaunchedEffect(screenKey) {
     if (isOverlayVisible) {
       currentStepIndex = currentStepIndex.coerceIn(0, steps.lastIndex)
-      val stepText = steps[currentStepIndex].textFor(language)
-      ttsSpeaker.speak(stepText, language)
+      val stepHindiText = steps[currentStepIndex].textHi
+      ttsSpeaker.speak(stepHindiText)
     }
   }
 
@@ -609,11 +592,11 @@ fun BoxScope.DriverAssistantVoiceSystem(
               color = AssistantViolet,
             )
 
-            // Quick Replay Step Button
+            // Quick Replay Step Button (always speaks in Hindi)
             Surface(
               onClick = {
                 ttsSpeaker.stop()
-                ttsSpeaker.speak(guidanceText, language)
+                ttsSpeaker.speak(activeStep.textHi)
               },
               shape = RoundedCornerShape(999.dp),
               color = AssistantIndigo.copy(alpha = 0.1f),
@@ -823,7 +806,7 @@ object DriverWalkthroughCatalog {
       ),
       WalkthroughStep(
         targetId = "onboarding_mobile",
-        textHi = "अपना 10-अंकीय मोबाइल या WhatsApp नंबर भरें और 'आगे बढ़ें' दबाएं।",
+        textHi = "यहाँ अपना मोबाइल नंबर दर्ज करें और 'आगे बढ़ें' पर टैप करें।",
         textBn = "আপনার ১০-সংখ্যার মোবাইল নম্বর লিখে 'পরবর্তী' বোতামে ট্যাপ করুন।",
         textEn = "Enter your 10-digit mobile number and tap Next.",
       ),
@@ -851,19 +834,19 @@ object DriverWalkthroughCatalog {
       ),
       WalkthroughStep(
         targetId = "onboarding_aadhaar_front",
-        textHi = "KYC पूरा करने के लिए आधार कार्ड के आगे की फ़ोटो अपलोड करें।",
+        textHi = "यहाँ टैप करके आधार कार्ड के आगे के हिस्से का फोटो लें।",
         textBn = "KYC সম্পন্ন করতে আধার কার্ডের সামনের দিকের ছবি আপলোড করুন।",
         textEn = "Upload the front side of your Aadhaar card for KYC.",
       ),
       WalkthroughStep(
         targetId = "onboarding_aadhaar_back",
-        textHi = "अब आधार कार्ड के पीछे की साफ़ फ़ोटो अपलोड करें।",
+        textHi = "यहाँ टैप करके आधार कार्ड के पीछे के हिस्से का फोटो लें।",
         textBn = "এবার আধার কার্ডের পেছনের দিকের পরিষ্কার ছবি আপলোড করুন।",
         textEn = "Now upload the back side of your Aadhaar card.",
       ),
       WalkthroughStep(
         targetId = "onboarding_complete_reg",
-        textHi = "सब तैयार है! शुरू करने के लिए 'रजिस्ट्रेशन पूरा करें' बटन दबाएं।",
+        textHi = "सब तैयार है! सबमिट करने के लिए यहाँ टैप करें।",
         textBn = "সব প্রস্তুত! শুরু করতে 'রেজিস্ট্রেশন সম্পূর্ণ করুন' বোতামে ট্যাপ করুন।",
         textEn = "Everything is ready! Tap Complete Registration to finish.",
       ),
