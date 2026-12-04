@@ -38,6 +38,7 @@ data class OnboardingUiState(
   val emergencyContact: String = "",
   val aadhaarFrontBase64: String = "",
   val aadhaarBackBase64: String = "",
+  val termsAccepted: Boolean = false,
   val isDetectingGps: Boolean = false,
   val isCheckingExistingProfile: Boolean = false,
   val isSubmitting: Boolean = false,
@@ -140,13 +141,17 @@ class OnboardingViewModel(
     _state.update { it.copy(aadhaarBackBase64 = base64, errorMessage = null) }
   }
 
+  fun setTermsAccepted(accepted: Boolean) {
+    _state.update { it.copy(termsAccepted = accepted, errorMessage = null) }
+  }
+
   fun setError(message: String?) {
     _state.update { it.copy(errorMessage = message) }
   }
 
   fun nextStep() {
     _state.update { s ->
-      s.copy(currentStep = (s.currentStep + 1).coerceAtMost(8), errorMessage = null)
+      s.copy(currentStep = (s.currentStep + 1).coerceAtMost(9), errorMessage = null)
     }
   }
 
@@ -157,7 +162,7 @@ class OnboardingViewModel(
   }
 
   fun goToStep(step: Int) {
-    _state.update { it.copy(currentStep = step.coerceIn(1, 8), errorMessage = null) }
+    _state.update { it.copy(currentStep = step.coerceIn(1, 9), errorMessage = null) }
   }
 
   fun onGoogleAccountSignedIn(
@@ -241,6 +246,10 @@ class OnboardingViewModel(
       _state.update { it.copy(currentStep = 6, errorMessage = "Enter a valid 10-digit mobile number.") }
       return
     }
+    if (!s.termsAccepted) {
+      _state.update { it.copy(currentStep = 9, errorMessage = "Please read and accept the Terms & Conditions.") }
+      return
+    }
 
     _state.update { it.copy(isSubmitting = true, errorMessage = null) }
     viewModelScope.launch {
@@ -264,6 +273,7 @@ class OnboardingViewModel(
         online = true,
         lat = s.lat,
         lng = s.lng,
+        termsAccepted = true,
       )
       val saveResult = repository.saveDriverProfile(driver)
       saveResult.onSuccess {

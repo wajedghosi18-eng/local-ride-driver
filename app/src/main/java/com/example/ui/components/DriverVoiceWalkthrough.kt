@@ -825,7 +825,7 @@ object DriverWalkthroughCatalog {
         textEn = "Or upload a clear photo from your gallery, then tap Next.",
       ),
     )
-    else -> listOf(
+    8 -> listOf(
       WalkthroughStep(
         targetId = "onboarding_toto_colors",
         textHi = "अपने टोटो का सही रंग चुनें ताकि यात्री आपकी गाड़ी आसानी से पहचान सकें।",
@@ -846,12 +846,35 @@ object DriverWalkthroughCatalog {
       ),
       WalkthroughStep(
         targetId = "onboarding_complete_reg",
-        textHi = "सब तैयार है! सबमिट करने के लिए यहाँ टैप करें।",
-        textBn = "সব প্রস্তুত! শুরু করতে 'রেজিস্ট্রেশন সম্পূর্ণ করুন' বোতামে ট্যাপ করুন।",
-        textEn = "Everything is ready! Tap Complete Registration to finish.",
+        textHi = "अब नियम और शर्तें देखने के लिए 'आगे बढ़ें' बटन पर टैप करें।",
+        textBn = "এবার নিয়ম ও শর্তাবলী দেখতে 'পরবর্তী' বোতামে ট্যাপ করুন।",
+        textEn = "Tap Next to review the Toto Captain Terms & Conditions.",
+      ),
+    )
+    else -> listOf(
+      WalkthroughStep(
+        targetId = "onboarding_terms_card",
+        textHi = TERMS_DISCLAIMER_VOICE_HI,
+        textBn = "অনুগ্রহ করে টোটো চালকের নিয়ম ও শর্তাবলী মন দিয়ে পড়ুন এবং নিচে 'আমি সম্মত' বক্সে টিক দিয়ে রেজিস্ট্রেশন সম্পূর্ণ করুন।",
+        textEn = "Please carefully read the Toto Captain Terms & Conditions, check the I Agree box below, and tap Submit & Start Driving.",
+      ),
+      WalkthroughStep(
+        targetId = "onboarding_terms_agree_checkbox",
+        textHi = "सभी नियम पढ़ने के बाद नीचे 'मैं सहमत हूँ' के बॉक्स पर टिक लगाएं।",
+        textBn = "সব নিয়ম পড়ার পর নিচের 'আমি সম্মত' বক্সে টিক দিন।",
+        textEn = "After reading the terms, check the I Agree box below.",
+      ),
+      WalkthroughStep(
+        targetId = "onboarding_submit_start_driving",
+        textHi = "सबमिट करने के लिए यहाँ टैप करें और अपनी राइड शुरू करें।",
+        textBn = "রেজিস্ট্রেশন জমা দিয়ে ড্রাইভিং শুরু করতে এখানে ট্যাপ করুন।",
+        textEn = "Tap Submit & Start Driving to complete registration and go online.",
       ),
     )
   }
+
+  const val TERMS_DISCLAIMER_VOICE_HI =
+    "कृपया टोटो चालक के नियम और शर्तों को ध्यान से पढ़ें, और नीचे 'मैं सहमत हूँ' के बॉक्स पर टिक लगाकर रजिस्ट्रेशन पूरा करें।"
 
   fun homeDutySteps(): List<WalkthroughStep> = listOf(
     WalkthroughStep(

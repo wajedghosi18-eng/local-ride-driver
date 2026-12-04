@@ -138,7 +138,7 @@ fun OnboardingScreen(
             color = MaterialTheme.colorScheme.primaryContainer,
           ) {
             Text(
-              text = strings.stepLabel(state.currentStep, 8),
+              text = strings.stepLabel(state.currentStep, 9),
               style = MaterialTheme.typography.labelLarge,
               color = MaterialTheme.colorScheme.onPrimaryContainer,
               modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -151,7 +151,7 @@ fun OnboardingScreen(
         Spacer(Modifier.height(10.dp))
 
         LinearProgressIndicator(
-          progress = { state.currentStep / 8f },
+          progress = { state.currentStep / 9f },
           modifier = Modifier
             .fillMaxWidth()
             .height(6.dp),
@@ -243,7 +243,21 @@ fun OnboardingScreen(
             strings = strings,
             viewModel = viewModel,
             spotlightRegistry = spotlightRegistry,
-            onComplete = { viewModel.completeRegistration(onCompleted) },
+            onComplete = { viewModel.nextStep() },
+          )
+          9 -> DisclaimerAndTermsStep(
+            state = state,
+            strings = strings,
+            ttsSpeaker = ttsSpeaker,
+            spotlightRegistry = spotlightRegistry,
+            onTermsAcceptedChange = { viewModel.setTermsAccepted(it) },
+            onSubmitAndStartDriving = {
+              if (!state.termsAccepted) {
+                viewModel.setError(strings.termsMustAcceptError)
+              } else {
+                viewModel.completeRegistration(onCompleted)
+              }
+            },
           )
         }
       }

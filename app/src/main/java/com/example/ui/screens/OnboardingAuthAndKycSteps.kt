@@ -830,20 +830,10 @@ fun TotoColorAndAadhaarStep(
         .fillMaxWidth()
         .height(56.dp)
         .spotlightTarget(spotlightRegistry, "onboarding_complete_reg")
-        .testTag("complete_registration_button"),
+        .testTag("step8_continue_button"),
       shape = RoundedCornerShape(16.dp),
     ) {
-      if (state.isSubmitting) {
-        CircularProgressIndicator(
-          modifier = Modifier.size(22.dp),
-          color = Color.White,
-          strokeWidth = 2.dp,
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(strings.savingProfile)
-      } else {
-        Text(strings.completeRegistration, style = MaterialTheme.typography.titleMedium)
-      }
+      Text(strings.next, style = MaterialTheme.typography.titleMedium)
     }
     Spacer(Modifier.height(12.dp))
   }

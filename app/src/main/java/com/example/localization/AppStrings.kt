@@ -3,6 +3,11 @@ package com.example.localization
 import com.example.model.AppLanguage
 import com.example.model.VehicleType
 
+data class TermsClause(
+  val title: String,
+  val body: String,
+)
+
 data class AppStrings(
   val appTitle: String,
   val stepLabel: (Int, Int) -> String,
@@ -95,6 +100,14 @@ data class AppStrings(
   val aadhaarUploaded: String,
   val completeRegistration: String,
   val savingProfile: String,
+
+  // Step 9: Toto Captain Disclaimer & Terms & Conditions
+  val termsTitle: String,
+  val termsSubtitle: String,
+  val termsClauses: List<TermsClause>,
+  val termsAgreeCheckboxLabel: String,
+  val submitAndStartDrivingBtn: String,
+  val termsMustAcceptError: String,
 
   // Home Screen
   val navHome: String,
@@ -315,6 +328,38 @@ private val BengaliStrings = AppStrings(
   completeRegistration = "রেজিস্ট্রেশন সম্পূর্ণ করুন",
   savingProfile = "প্রোফাইল সেভ হচ্ছে...",
 
+  termsTitle = "টোটো চালকের জন্য দাবিত্যাগ এবং শর্তাবলী",
+  termsSubtitle = "রেজিস্ট্রেশন সম্পূর্ণ করতে অনুগ্রহ করে নিচের ৬টি নিয়ম মন দিয়ে পড়ুন",
+  termsClauses = listOf(
+    TermsClause(
+      title = "১. স্বাধীন টোটো ক্যাপ্টেন",
+      body = "Local Ride একটি ডিজিটাল প্রযুক্তি প্ল্যাটফর্ম যা কাছাকাছি যাত্রীদের সাথে টোটো (ই-রিকশা) চালকদের সংযুক্ত করে; আপনি কোম্পানির কর্মচারী নন, একজন স্বাধীন ক্যাপ্টেন হিসেবে কাজ করেন।",
+    ),
+    TermsClause(
+      title = "২. বৈধ টোটো নথিপত্র",
+      body = "আপনি নিশ্চিত করছেন যে আপনার টোটোর রেজিস্ট্রেশন / TIN নম্বর, ড্রাইভিং লাইসেন্স এবং স্থানীয় পৌরসভা/পঞ্চায়েত পারমিট বৈধ ও হালনাগাদ রয়েছে।",
+    ),
+    TermsClause(
+      title = "৩. অনুমোদিত রুট ও যাত্রী নিরাপত্তা",
+      body = "আপনি স্থানীয় রুট ও ট্রাফিক নিয়ম মেনে চলতে, অতিরিক্ত যাত্রী না তুলতে এবং ব্রেক, লাইট ও ব্যাটারি নিরাপদ অবস্থায় রাখতে সম্মত।",
+    ),
+    TermsClause(
+      title = "৪. ভদ্র আচরণ ও ন্যায্য ভাড়া",
+      body = "আপনি সব যাত্রীর সাথে সম্মানজনক ব্যবহার করতে, টোটো পরিষ্কার রাখতে এবং অতিরিক্ত টাকা না নিয়ে শুধুমাত্র ন্যায্য নির্ধারিত ভাড়া নিতে সম্মত।",
+    ),
+    TermsClause(
+      title = "৫. লাইভ GPS ও গোপনীয়তা",
+      body = "আপনার লাইভ GPS লোকেশন শুধুমাত্র Online থাকা অবস্থায় বা চলমান রাইডের সময় যাত্রী পিকআপ ও নিরাপত্তার জন্য শেয়ার করা হয় এবং আপনি যাত্রীর কোনো তথ্যের অপব্যবহার করবেন না।",
+    ),
+    TermsClause(
+      title = "৬. অ্যাকাউন্ট স্থগিতাদেশ",
+      body = "মদ্যপ অবস্থায় গাড়ি চালানো, ভুয়া নথি জমা দেওয়া বা যাত্রীর সাথে দুর্ব্যবহারের প্রমাণিত অভিযোগ পেলে আপনার অ্যাকাউন্ট স্থায়ীভাবে বন্ধ করা হতে পারে।",
+    ),
+  ),
+  termsAgreeCheckboxLabel = "আমি টোটো চালক সংক্রান্ত সমস্ত নিয়ম ও শর্তাবলী পড়েছি এবং সম্পূর্ণ সম্মত।",
+  submitAndStartDrivingBtn = "সাবমিট করে ড্রাইভিং শুরু করুন",
+  termsMustAcceptError = "শুরু করার আগে অনুগ্রহ করে শর্তাবলীর বক্সে টিক দিন।",
+
   navHome = "হোম",
   navMyRides = "আমার রাইড",
   navProfile = "প্রোফাইল",
@@ -494,6 +539,38 @@ private val HindiStrings = AppStrings(
   completeRegistration = "रजिस्ट्रेशन पूरा करें",
   savingProfile = "प्रोफ़ाइल सेव हो रही है...",
 
+  termsTitle = "टोटो चालक के लिए अस्वीकरण एवं नियम व शर्तें",
+  termsSubtitle = "रजिस्ट्रेशन पूरा करने के लिए कृपया नीचे दिए गए 6 मुख्य नियम ध्यान से पढ़ें",
+  termsClauses = listOf(
+    TermsClause(
+      title = "1. स्वतंत्र टोटो चालक (Independent Captain)",
+      body = "Local Ride एक डिजिटल तकनीकी प्लेटफ़ॉर्म है जो नज़दीकी यात्रियों को टोटो (ई-रिक्शा) चालकों से जोड़ता है; आप एक स्वतंत्र कैप्टन के रूप में काम करते हैं, कंपनी के कर्मचारी नहीं हैं।",
+    ),
+    TermsClause(
+      title = "2. वैध टोटो दस्तावेज़",
+      body = "आप पुष्टि करते हैं कि आपका टोटो रजिस्ट्रेशन / TIN नंबर, ड्राइविंग लाइसेंस और स्थानीय नगर पालिका / पंचायत परमिट वैध और अपडेटेड हैं।",
+    ),
+    TermsClause(
+      title = "3. निर्धारित रूट और यात्री सुरक्षा",
+      body = "आप स्थानीय रूट और ट्रैफ़िक नियमों का पालन करने, सवारी ओवरलोड न करने और ब्रेक, लाइट व बैटरी को सुरक्षित स्थिति में रखने के लिए सहमत हैं।",
+    ),
+    TermsClause(
+      title = "4. विनम्र व्यवहार और उचित किराया",
+      body = "आप सभी यात्रियों के साथ सम्मानजनक व्यवहार करने, टोटो साफ़ रखने और बिना अधिक पैसे लिए केवल तय उचित किराया लेने के लिए सहमत हैं।",
+    ),
+    TermsClause(
+      title = "5. लाइव GPS और गोपनीयता",
+      body = "आपकी लाइव GPS लोकेशन केवल Online रहने या सक्रिय राइड के दौरान यात्री पिकअप व सुरक्षा के लिए साझा की जाती है, और आप किसी यात्री की जानकारी का दुरुपयोग नहीं करेंगे।",
+    ),
+    TermsClause(
+      title = "6. अकाउंट निलंबन (Account Suspension)",
+      body = "नशे की हालत में गाड़ी चलाने, नकली दस्तावेज़ देने, या यात्री के साथ दुर्व्यवहार की प्रमाणित शिकायत मिलने पर आपका अकाउंट स्थायी रूप से बंद किया जा सकता है।",
+    ),
+  ),
+  termsAgreeCheckboxLabel = "मैंने टोटो चालक से जुड़े सभी नियमों, शर्तों और अस्वीकरण को पढ़ व समझ लिया है और मैं इनसे पूरी तरह सहमत हूँ।",
+  submitAndStartDrivingBtn = "सबमिट करें और ड्राइविंग शुरू करें",
+  termsMustAcceptError = "आगे बढ़ने के लिए कृपया 'मैं सहमत हूँ' बॉक्स पर टिक लगाएं।",
+
   navHome = "होम",
   navMyRides = "मेरी राइड्स",
   navProfile = "प्रोफ़ाइल",
@@ -672,6 +749,38 @@ private val EnglishStrings = AppStrings(
   aadhaarUploaded = "Uploaded",
   completeRegistration = "Complete Registration",
   savingProfile = "Saving driver profile...",
+
+  termsTitle = "Toto Captain Disclaimer & Terms & Conditions",
+  termsSubtitle = "Please read these 6 captain guidelines carefully before starting",
+  termsClauses = listOf(
+    TermsClause(
+      title = "1. Independent Toto Captain",
+      body = "Local Ride is a digital technology platform connecting nearby passengers with Toto (E-Rickshaw) drivers; you operate as an independent captain, not a company employee.",
+    ),
+    TermsClause(
+      title = "2. Valid Toto Documents",
+      body = "You confirm that your Toto registration / TIN number, Driving License, and local Municipality/Panchayat permits are valid and up to date.",
+    ),
+    TermsClause(
+      title = "3. Approved Route & Passenger Safety",
+      body = "You agree to follow local route and traffic rules, avoid overloading passengers, and keep brakes, lights, and battery in safe working condition.",
+    ),
+    TermsClause(
+      title = "4. Polite Conduct & Fair Fare",
+      body = "You agree to treat all passengers respectfully, keep the Toto clean, and charge only the fair agreed fare without overcharging.",
+    ),
+    TermsClause(
+      title = "5. Live GPS & Privacy",
+      body = "Your live GPS location is shared only while Online or on an active ride for passenger pickup and safety, and you will not misuse any passenger's details.",
+    ),
+    TermsClause(
+      title = "6. Account Suspension",
+      body = "Driving under the influence, providing false documents, or verified passenger misbehavior complaints may result in permanent account suspension.",
+    ),
+  ),
+  termsAgreeCheckboxLabel = "I have read and fully agree to all Toto Captain Terms & Conditions and Disclaimer.",
+  submitAndStartDrivingBtn = "Submit & Start Driving",
+  termsMustAcceptError = "Please check the I Agree box to complete registration.",
 
   navHome = "Home",
   navMyRides = "My Rides",

@@ -120,6 +120,8 @@ data class TotoDriver(
   val online: Boolean = false,
   val lat: Double = 22.4257,
   val lng: Double = 87.3199,
+  val termsAccepted: Boolean = false,
+  val termsAcceptedAt: Timestamp? = null,
   val createdAt: Timestamp? = null,
   val updatedAt: Timestamp? = null,
 ) {
@@ -144,6 +146,8 @@ data class TotoDriver(
       "isOnline" to online,
       "lat" to lat,
       "lng" to lng,
+      "termsAccepted" to termsAccepted,
+      "termsAcceptedAt" to if (termsAccepted) FieldValue.serverTimestamp() else null,
       "createdAt" to FieldValue.serverTimestamp(),
       "updatedAt" to FieldValue.serverTimestamp(),
     )

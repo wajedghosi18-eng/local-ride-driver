@@ -56,7 +56,9 @@ service cloud.firestore {
              (!('emergencyContact' in data) || (data.emergencyContact is string && data.emergencyContact.size() <= 20)) &&
              (!('passportPhotoBase64' in data) || (data.passportPhotoBase64 is string && data.passportPhotoBase64.size() <= 300000)) &&
              (!('aadhaarFrontBase64' in data) || (data.aadhaarFrontBase64 is string && data.aadhaarFrontBase64.size() <= 300000)) &&
-             (!('aadhaarBackBase64' in data) || (data.aadhaarBackBase64 is string && data.aadhaarBackBase64.size() <= 300000));
+             (!('aadhaarBackBase64' in data) || (data.aadhaarBackBase64 is string && data.aadhaarBackBase64.size() <= 300000)) &&
+             (!('termsAccepted' in data) || data.termsAccepted is bool) &&
+             (!('termsAcceptedAt' in data) || data.termsAcceptedAt is timestamp);
     }
 
     function isValidRideStatus(s) {
@@ -100,7 +102,8 @@ service cloud.firestore {
                          'fullName', 'mobileNumber', 'totoColor', 'totoColorHex',
                          'vehicleNumber', 'emergencyContact',
                          'passportPhotoBase64', 'aadhaarFrontBase64', 'aadhaarBackBase64',
-                         'status', 'isOnline', 'lat', 'lng', 'createdAt', 'updatedAt'
+                         'status', 'isOnline', 'lat', 'lng',
+                         'termsAccepted', 'termsAcceptedAt', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt <= request.time &&
                        isValidDriver(incoming());
@@ -113,13 +116,13 @@ service cloud.firestore {
                        isValidDriver(incoming()) && (
                          // Action 1: Toggle online status & update GPS coordinates
                          incoming().diff(existing()).affectedKeys().hasOnly(['isOnline', 'lat', 'lng', 'updatedAt']) ||
-                         // Action 2: Edit driver profile / language / documents
+                         // Action 2: Edit driver profile / language / documents / terms acceptance
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'language', 'vehicleType', 'district', 'village',
                            'fullName', 'mobileNumber', 'totoColor', 'totoColorHex',
                            'vehicleNumber', 'emergencyContact',
                            'passportPhotoBase64', 'aadhaarFrontBase64', 'aadhaarBackBase64',
-                           'updatedAt'
+                           'termsAccepted', 'termsAcceptedAt', 'updatedAt'
                          ])
                        );
 
